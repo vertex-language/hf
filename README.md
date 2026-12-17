@@ -6,16 +6,16 @@ Finds, downloads, verifies, and caches models, datasets, and spaces using the st
 
 ## Installation
 
-Add `hf` to your `vs.mod`:
-
-```text
-require hf git https://github.com/vertex-language/hf
+```bash
+vertex add hf
 ```
 
-Or with the CLI:
+Or add `hf` to your `vs.mod`:
 
-```bash
-vertex add hf --git https://github.com/vertex-language/hf
+```pkl
+deps {
+    hf = "*"
+}
 ```
 
 ## Examples
