@@ -1,28 +1,28 @@
 # hf
 
-A community client for the Hugging Face Hub in Vertex, not affiliated with Hugging Face.
-
-Finds, downloads, verifies, and caches models, datasets, and spaces using the standard `$HF_HUB_CACHE` layout and `HF_*` environment variables.
+Community Hugging Face Hub client for [Vertex](https://github.com/vertex-language/vertex) (not affiliated with Hugging Face) to find, download, verify, and cache models, datasets, and spaces using `$HF_HUB_CACHE` and `HF_*` environment variables.
 
 ## Installation
+
+Install [Vertex](https://github.com/vertex-language/vertex) if you haven't yet:
+
+```bash
+# Linux and macOS
+curl -fsSL https://vertex-language.github.io/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://vertex-language.github.io/install.ps1 | iex
+```
+
+Then add `hf` to your module:
 
 ```bash
 vertex add hf
 ```
 
-Or add `hf` to your `vs.mod`:
-
-```pkl
-deps {
-    hf = "*"
-}
-```
-
-## Examples
-
-### Downloading a File or Filtered Snapshot
-
-Files are streamed directly to disk at constant memory, resumed automatically if interrupted, verified by SHA-256 or git blob SHA-1, and deduplicated in `$HF_HUB_CACHE`:
+## Usage
 
 ```vertex
 package main
@@ -47,9 +47,17 @@ async func main() -> Result<(), hf.Error> {
 }
 ```
 
+Or add `hf` manually in `vs.mod`:
+
+```pkl
+deps {
+    hf = "*"
+}
+```
+
 ### Inspecting a Repo, Dry-Run Planning, and `hf://` URIs
 
-Check metadata, list every file in the tree, preview download vs cached bytes before pulling, or download directly from an `hf://` URI:
+Check metadata, preview download vs cached bytes before pulling, or download directly from an `hf://` URI:
 
 ```vertex
 import "hf"
@@ -70,9 +78,9 @@ async func inspect(hub: &hf.Client) -> Result<(), hf.Error> {
 }
 ```
 
-### Blocking Calls, Local Directories, and Cache Management
+### Blocking Calls and Cache Management
 
-Every network call also has a `…Blocking` counterpart, snapshots can write plain files into a `--local-dir` folder, and `hf.Cache` inspects, verifies, or prunes `$HF_HUB_CACHE` offline:
+Every network call has a `…Blocking` counterpart, snapshots can write plain files into a local directory, and `hf.Cache` inspects, verifies, or prunes `$HF_HUB_CACHE` offline:
 
 ```vertex
 import "hf"
@@ -104,12 +112,18 @@ func main() -> Result<(), hf.Error> {
 - `HF_HUB_DOWNLOAD_TIMEOUT`, `HF_HUB_ETAG_TIMEOUT` — request timeouts in seconds (default `10`).
 - `HF_HUB_DISABLE_SYMLINKS` — copy blobs into snapshots instead of symlinking.
 
-## Runnable Examples
+## Examples
 
 ```bash
 vertex run ./examples/info -- openai-community/gpt2
 vertex run ./examples/download -- openai-community/gpt2 config.json
 vertex run ./examples/cache
+```
+
+## Testing
+
+```bash
+vertex test
 ```
 
 ## License
