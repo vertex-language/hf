@@ -8,11 +8,11 @@ package main
 import "hf"
 import "env"
 
-async func main() -> Result<(), hf.Error> {
+async func main() raises hf.Error {
     let args = env.args()
     if args.len() < 2 {
         eprintln("usage: info <repo-id> [revision]")
-        return Ok(())
+        return
     }
     let hub = hf.Client.new()
     var repo = hub.model(args[1].asStr())?
@@ -28,5 +28,4 @@ async func main() -> Result<(), hf.Error> {
     for f in files.iter() {
         println("  {:>12}  {}", f.size(), f.path())
     }
-    Ok(())
 }

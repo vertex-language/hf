@@ -29,7 +29,7 @@ package main
 
 import "hf"
 
-async func main() -> Result<(), hf.Error> {
+async func main() raises hf.Error {
     let hub = hf.Client.new()
     let repo = hub.model("openai-community/gpt2")?
 
@@ -43,7 +43,6 @@ async func main() -> Result<(), hf.Error> {
         .withExclude(&["onnx/*"])
     ).await?
     println("{} files at commit {} in {}", snap.files().len(), snap.commit(), snap.dir())
-    Ok(())
 }
 ```
 
@@ -62,7 +61,7 @@ Check metadata, preview download vs cached bytes before pulling, or download dir
 ```vertex
 import "hf"
 
-async func inspect(hub: &hf.Client) -> Result<(), hf.Error> {
+async func inspect(hub: &hf.Client) raises hf.Error {
     let repo = hub.model("openai-community/gpt2")?
     let info = repo.info().await?
     println("commit: {} (gated: {})", info.commit(), info.isGated())
@@ -74,7 +73,6 @@ async func inspect(hub: &hf.Client) -> Result<(), hf.Error> {
     let uri = hf.Uri.parse("hf://datasets/stanfordnlp/imdb@main/README.md")?
     let path = hub.download(&uri).await?
     println("downloaded {path}")
-    Ok(())
 }
 ```
 
@@ -85,7 +83,7 @@ Every network call has a `…Blocking` counterpart, snapshots can write plain fi
 ```vertex
 import "hf"
 
-func main() -> Result<(), hf.Error> {
+func main() raises hf.Error {
     let repo = hf.Client.new().model("openai-community/gpt2")?.withRevision("main")
     let _ = repo.downloadSnapshotBlocking(&hf.SnapshotOptions.new()
         .withInclude(&["*.json"])
@@ -96,7 +94,6 @@ func main() -> Result<(), hf.Error> {
         println("{} ({} bytes)", entry.id(), entry.sizeOnDisk())
     }
     let _ = cache.prune()?
-    Ok(())
 }
 ```
 

@@ -9,7 +9,7 @@ package main
 import "hf"
 import "env"
 
-func main() -> Result<(), hf.Error> {
+func main() raises hf.Error {
     let args = env.args()
     let cache = hf.Cache.open()?
     if args.len() >= 2 && args[1].asStr() == "prune" {
@@ -21,7 +21,7 @@ func main() -> Result<(), hf.Error> {
             report.removedIncomplete,
             report.bytesFreed,
         )
-        return Ok(())
+        return
     }
     let scan = cache.scan()?
     println("cache: {} ({} bytes)", cache.root(), scan.sizeOnDisk())
@@ -34,5 +34,4 @@ func main() -> Result<(), hf.Error> {
             entry.revisions().len(),
         )
     }
-    Ok(())
 }

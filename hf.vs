@@ -6,7 +6,7 @@
 /// `huggingface_hub`, JS's `@huggingface/hub`, and Rust's `hf-hub`.
 package hf
 
-import { Debug, Display, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Display, Formatter, Error as FmtError } from "fmt"
 import { Hash, Hasher } from "hash"
 import { Path } from "path"
 import { Duration } from "time"
@@ -55,8 +55,8 @@ implement RepoType {
 }
 
 implement Display for RepoType {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(self.asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(self.asStr())?
     }
 }
 
@@ -90,46 +90,46 @@ func isValidRepoSegment(seg: &string) -> bool {
 
 implement RepoId {
     /// Parses and validates a repository ID of `repoType`.
-    public func parse(s: &string, repoType: RepoType) -> HfResult<RepoId> {
+    public func parse(s: &string, repoType: RepoType) raises Error -> RepoId {
         let trimmed = s.trim()
         if trimmed.isEmpty() {
-            return Err(Error.new(ErrorKind.InvalidRepoId, "repository ID cannot be empty"))
+            raise Error.new(ErrorKind.InvalidRepoId, "repository ID cannot be empty")
         }
         match trimmed.find("/") {
             Some(idx) => {
                 let owner = &trimmed[..idx]
                 let name = &trimmed[idx + 1..]
                 if name.find("/").isSome() || !isValidRepoSegment(owner) || !isValidRepoSegment(name) {
-                    return Err(Error.fromString(
+                    raise Error.fromString(
                         ErrorKind.InvalidRepoId,
                         format("invalid repository ID `{trimmed}`"),
-                    ))
+                    )
                 }
-                Ok(RepoId {
+                RepoId {
                     owner: Some(String.from(owner)),
                     name: String.from(name),
                     repoType,
-                })
+                }
             }
             None => {
                 if !isValidRepoSegment(trimmed) {
-                    return Err(Error.fromString(
+                    raise Error.fromString(
                         ErrorKind.InvalidRepoId,
                         format("invalid repository ID `{trimmed}`"),
-                    ))
+                    )
                 }
-                Ok(RepoId {
+                RepoId {
                     owner: None,
                     name: String.from(trimmed),
                     repoType,
-                })
+                }
             }
         }
     }
 
-    public func model(s: &string) -> HfResult<RepoId> { RepoId.parse(s, RepoType.Model) }
-    public func dataset(s: &string) -> HfResult<RepoId> { RepoId.parse(s, RepoType.Dataset) }
-    public func space(s: &string) -> HfResult<RepoId> { RepoId.parse(s, RepoType.Space) }
+    public func model(s: &string) raises Error -> RepoId { RepoId.parse(s, RepoType.Model)? }
+    public func dataset(s: &string) raises Error -> RepoId { RepoId.parse(s, RepoType.Dataset)? }
+    public func space(s: &string) raises Error -> RepoId { RepoId.parse(s, RepoType.Space)? }
 
     /// The owner/organization segment, if present.
     public func owner(&self) -> Option<&string> {
@@ -164,10 +164,10 @@ implement RepoId {
 }
 
 implement Display for RepoId {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
+    func fmt(&self, f: &mut Formatter) raises FmtError {
         match &self.owner {
-            Some(o) => write(f, "{}/{}", o, self.name)
-            None => f.writeStr(self.name.asStr())
+            Some(o) => write(f, "{}/{}", o, self.name)?
+            None => f.writeStr(self.name.asStr())?
         }
     }
 }
@@ -188,20 +188,20 @@ implement Uri {
     /// - `hf://datasets/stanfordnlp/imdb@main/README.md`
     /// - `hf://Qwen/Qwen3-8B@refs%2Fpr%2F1/config.json`
     /// - `hf:Qwen/Qwen3-8B`
-    public func parse(input: &string) -> HfResult<Uri> {
+    public func parse(input: &string) raises Error -> Uri {
         let s = input.trim()
         let rest = if s.startsWith("hf://") {
             &s[5..]
         } else if s.startsWith("hf:") {
             &s[3..]
         } else {
-            return Err(Error.fromString(
+            raise Error.fromString(
                 ErrorKind.InvalidRepoId,
                 format("expected `hf://` URI, got `{s}`"),
-            ))
+            )
         }
         if rest.isEmpty() {
-            return Err(Error.new(ErrorKind.InvalidRepoId, "empty `hf://` URI"))
+            raise Error.new(ErrorKind.InvalidRepoId, "empty `hf://` URI")
         }
 
         let (repoType, afterType) = if rest.startsWith("datasets/") {
@@ -242,14 +242,15 @@ implement Uri {
                 None => (tail, None)
             }
             if rawRev.isEmpty() {
-                return Err(Error.fromString(ErrorKind.InvalidRepoId, format("missing revision after `@` in `{s}`")))
+                raise Error.fromString(ErrorKind.InvalidRepoId, format("missing revision after `@` in `{s}`"))
             }
-            let decodedRev = match percentDecode(rawRev) {
-                Ok(c) => String.from(&*c)
-                Err(_) => return Err(Error.fromString(ErrorKind.InvalidRepoId, format("invalid percent-encoding in revision `{rawRev}`")))
+            let decodedRev = try {
+                String.from(&*percentDecode(rawRev)?)
+            } except {
+                raise Error.fromString(ErrorKind.InvalidRepoId, format("invalid percent-encoding in revision `{rawRev}`"))
             }
             let repoId = RepoId.parse(repoPart, repoType)?
-            return Ok(Uri { repoId, revision: decodedRev, path: pathOpt })
+            return Uri { repoId, revision: decodedRev, path: pathOpt }
         }
 
         // No `@revision`: either `name`, `org/name`, or `org/name/path...`.
@@ -257,21 +258,21 @@ implement Uri {
         match firstSlash {
             None => {
                 let repoId = RepoId.parse(afterType, repoType)?
-                Ok(Uri { repoId, revision: String.from("main"), path: None })
+                Uri { repoId, revision: String.from("main"), path: None }
             }
             Some(s1) => {
                 let tail1 = &afterType[s1 + 1..]
                 match tail1.find("/") {
                     None => {
                         let repoId = RepoId.parse(afterType, repoType)?
-                        Ok(Uri { repoId, revision: String.from("main"), path: None })
+                        Uri { repoId, revision: String.from("main"), path: None }
                     }
                     Some(s2) => {
                         let repoPart = &afterType[..s1 + 1 + s2]
                         let filePart = &tail1[s2 + 1..]
                         let repoId = RepoId.parse(repoPart, repoType)?
                         let pathOpt = if filePart.isEmpty() { None } else { Some(String.from(filePart)) }
-                        Ok(Uri { repoId, revision: String.from("main"), path: pathOpt })
+                        Uri { repoId, revision: String.from("main"), path: pathOpt }
                     }
                 }
             }
@@ -453,10 +454,7 @@ implement Client {
     /// Creates a client configured from the standard `HF_*` environment
     /// variables and saved token file (`$HF_TOKEN_PATH` / `$HF_HOME/token`).
     public func new() -> Client {
-        let token = match Token.loadBlocking() {
-            Ok(t) => t
-            Err(_) => envToken()
-        }
+        let token = try { Token.loadBlocking()? } except { envToken() }
         let downloadTimeout = envTimeout("HF_HUB_DOWNLOAD_TIMEOUT", 10)
         let etagTimeout = envTimeout("HF_HUB_ETAG_TIMEOUT", 10)
         Client {
@@ -569,18 +567,18 @@ implement Client {
     }
 
     /// Returns a `Repo` handle for a model repository (default revision `main`).
-    public func model(&self, id: &string) -> HfResult<Repo> {
-        Ok(self.repo(RepoId.model(id)?))
+    public func model(&self, id: &string) raises Error -> Repo {
+        self.repo(RepoId.model(id)?)
     }
 
     /// Returns a `Repo` handle for a dataset repository (default revision `main`).
-    public func dataset(&self, id: &string) -> HfResult<Repo> {
-        Ok(self.repo(RepoId.dataset(id)?))
+    public func dataset(&self, id: &string) raises Error -> Repo {
+        self.repo(RepoId.dataset(id)?)
     }
 
     /// Returns a `Repo` handle for a space repository (default revision `main`).
-    public func space(&self, id: &string) -> HfResult<Repo> {
-        Ok(self.repo(RepoId.space(id)?))
+    public func space(&self, id: &string) raises Error -> Repo {
+        self.repo(RepoId.space(id)?)
     }
 
     /// Returns a `Repo` handle for an already-parsed `RepoId`.
@@ -593,25 +591,25 @@ implement Client {
     }
 
     /// Downloads a single file or a full snapshot identified by an `hf://` URI.
-    public async func download(&self, uri: &Uri) -> HfResult<Path> {
+    public async func download(&self, uri: &Uri) raises Error -> Path {
         let repo = self.repo(uri.repoId.clone()).withRevision(uri.revision.asStr())
         match &uri.path {
-            Some(p) => repo.downloadFile(p.asStr()).await
+            Some(p) => repo.downloadFile(p.asStr()).await?
             None => {
                 let snap = repo.downloadSnapshot(&SnapshotOptions.new()).await?
-                Ok(snap.dir)
+                snap.dir
             }
         }
     }
 
     /// Blocking form of `Client.download()`.
-    public func downloadBlocking(&self, uri: &Uri) -> HfResult<Path> {
+    public func downloadBlocking(&self, uri: &Uri) raises Error -> Path {
         let repo = self.repo(uri.repoId.clone()).withRevision(uri.revision.asStr())
         match &uri.path {
-            Some(p) => repo.downloadFileBlocking(p.asStr())
+            Some(p) => repo.downloadFileBlocking(p.asStr())?
             None => {
                 let snap = repo.downloadSnapshotBlocking(&SnapshotOptions.new())?
-                Ok(snap.dir)
+                snap.dir
             }
         }
     }
@@ -641,14 +639,14 @@ implement Client {
 }
 
 implement Debug for Client {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
+    func fmt(&self, f: &mut Formatter) raises FmtError {
         f.debugStruct("Client")
             .field("endpoint", &self.endpoint)
             .field("token", &self.token)
             .field("cacheDir", &self.cacheDir)
             .field("offline", &self.offline)
             .field("concurrency", &self.concurrency)
-            .finish()
+            .finish()?
     }
 }
 

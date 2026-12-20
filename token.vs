@@ -5,7 +5,7 @@ package hf
 
 import { SecretString } from "crypto"
 import { Arc } from "sync"
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import { Path } from "path"
 import { Duration } from "time"
 import "env"
@@ -56,58 +56,34 @@ implement Token {
 
     /// Resolves a token from `HF_TOKEN`, legacy `HUGGING_FACE_HUB_TOKEN`, or
     /// the token file at `Token.path()`.
-    public async func load() -> HfResult<Option<Token>> {
+    public async func load() raises Error -> Option<Token> {
         if let Some(tok) = envToken() {
-            return Ok(Some(tok))
+            return Some(tok)
         }
         let p = Token.path()
-        match fs.readText(p.asStr()).await {
-            Ok(text) => {
-                let trimmed = text.trim()
-                if trimmed.isEmpty() {
-                    Ok(None)
-                } else {
-                    Ok(Some(Token.new(String.from(trimmed))))
-                }
-            }
-            Err(e) => {
-                if e.kind() == io.ErrorKind.NotFound {
-                    Ok(None)
-                } else {
-                    Err(Error.fromIo(e))
-                }
-            }
+        let text = try { fs.readText(p.asStr()).await? } except e {
+            if e.kind() == io.ErrorKind.NotFound { return None }
+            raise e
         }
+        savedToken(text.asStr())
     }
 
     /// Blocking form of `Token.load()`.
-    public func loadBlocking() -> HfResult<Option<Token>> {
+    public func loadBlocking() raises Error -> Option<Token> {
         if let Some(tok) = envToken() {
-            return Ok(Some(tok))
+            return Some(tok)
         }
         let p = Token.path()
-        match fs.readTextBlocking(p.asStr()) {
-            Ok(text) => {
-                let trimmed = text.trim()
-                if trimmed.isEmpty() {
-                    Ok(None)
-                } else {
-                    Ok(Some(Token.new(String.from(trimmed))))
-                }
-            }
-            Err(e) => {
-                if e.kind() == io.ErrorKind.NotFound {
-                    Ok(None)
-                } else {
-                    Err(Error.fromIo(e))
-                }
-            }
+        let text = try { fs.readTextBlocking(p.asStr())? } except e {
+            if e.kind() == io.ErrorKind.NotFound { return None }
+            raise e
         }
+        savedToken(text.asStr())
     }
 
     /// Saves `token` to `Token.path()` with mode `0600` (owner read/write only),
     /// matching `hf auth login`.
-    public async func save(token: &string) -> HfResult<()> {
+    public async func save(token: &string) raises Error {
         let p = Token.path()
         if let Some(parent) = p.parent() {
             if !parent.isEmpty() {
@@ -118,11 +94,10 @@ implement Token {
         var file = opts.write(true).create(true).truncate(true).mode(0o600).open(p.asStr()).await?
         file.writeAll(token.trim().asBytes()).await?
         file.flush().await?
-        Ok(())
     }
 
     /// Blocking form of `Token.save()`.
-    public func saveBlocking(token: &string) -> HfResult<()> {
+    public func saveBlocking(token: &string) raises Error {
         let p = Token.path()
         if let Some(parent) = p.parent() {
             if !parent.isEmpty() {
@@ -133,38 +108,29 @@ implement Token {
         var file = opts.write(true).create(true).truncate(true).mode(0o600).openBlocking(p.asStr())?
         file.writeAllBlocking(token.trim().asBytes())?
         file.flushBlocking()?
-        Ok(())
     }
 
     /// Removes the saved token file at `Token.path()`, if it exists.
-    public async func remove() -> HfResult<()> {
+    public async func remove() raises Error {
         let p = Token.path()
-        match fs.removeFile(p.asStr()).await {
-            Ok(()) => Ok(())
-            Err(e) => {
-                if e.kind() == io.ErrorKind.NotFound {
-                    Ok(())
-                } else {
-                    Err(Error.fromIo(e))
-                }
-            }
+        try { fs.removeFile(p.asStr()).await? } except e {
+            if e.kind() != io.ErrorKind.NotFound { raise e }
         }
     }
 
     /// Blocking form of `Token.remove()`.
-    public func removeBlocking() -> HfResult<()> {
+    public func removeBlocking() raises Error {
         let p = Token.path()
-        match fs.removeFileBlocking(p.asStr()) {
-            Ok(()) => Ok(())
-            Err(e) => {
-                if e.kind() == io.ErrorKind.NotFound {
-                    Ok(())
-                } else {
-                    Err(Error.fromIo(e))
-                }
-            }
+        try { fs.removeFileBlocking(p.asStr())? } except e {
+            if e.kind() != io.ErrorKind.NotFound { raise e }
         }
     }
+}
+
+/// The token in a token file's text, if it has one.
+func savedToken(text: &string) -> Option<Token> {
+    let trimmed = text.trim()
+    if trimmed.isEmpty() { None } else { Some(Token.new(String.from(trimmed))) }
 }
 
 implement PartialEq for Token {
@@ -176,8 +142,8 @@ implement PartialEq for Token {
 implement Eq for Token {}
 
 implement Debug for Token {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        Debug.fmt(&*self.secret, f)
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        Debug.fmt(&*self.secret, f)?
     }
 }
 

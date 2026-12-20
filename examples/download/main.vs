@@ -9,11 +9,11 @@ package main
 import "hf"
 import "env"
 
-async func main() -> Result<(), hf.Error> {
+async func main() raises hf.Error {
     let args = env.args()
     if args.len() < 2 {
         eprintln("usage: download <repo-id> [file-path]")
-        return Ok(())
+        return
     }
     let hub = hf.Client.new().withProgress(func(p: &hf.Progress) {
         match p.total() {
@@ -29,5 +29,4 @@ async func main() -> Result<(), hf.Error> {
         let snap = repo.downloadSnapshot(&hf.SnapshotOptions.new()).await?
         println("{} files at commit {} in {}", snap.files().len(), snap.commit(), snap.dir())
     }
-    Ok(())
 }

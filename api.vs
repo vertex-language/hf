@@ -170,10 +170,10 @@ internal func sameOrigin(a: &string, b: &string) -> bool {
 }
 
 /// Resolves a possibly-relative `Location` header against `baseUrl`.
-internal func resolveLocationUrl(baseUrl: &string, location: &string) -> HfResult<string> {
+internal func resolveLocationUrl(baseUrl: &string, location: &string) raises Error -> string {
     let base = Url.parse(baseUrl)?
     let next = base.resolve(location)?
-    Ok(String.from(next.asStr()))
+    String.from(next.asStr())
 }
 
 /// Parses `Link: <https://...>; rel="next"` headers and returns the next URL.
@@ -335,28 +335,25 @@ internal async func sendApiGet(
     url: &string,
     forceAuth: bool,
     context: &string,
-) -> HfResult<http.Response> {
+) raises Error -> http.Response {
     if client.offline {
-        return Err(Error.fromString(
+        raise Error.fromString(
             ErrorKind.Offline,
             format("{context}: offline mode is enabled and cannot reach the network"),
-        ))
+        )
     }
     let httpClient = client.apiHttpClient()
     var useAuth = forceAuth || !client.disableImplicitToken
     var attempt: uint = 0
     loop {
         let req = attachAuthIfAllowed(client, http.Request.get(url)?, url, useAuth)
-        let res = match httpClient.send(req).await {
-            Ok(r) => r
-            Err(e) => {
-                if attempt < 3 {
-                    attempt += 1
-                    time.sleep(Duration.fromMillis(retryBackoffMs(attempt))).await
-                    continue
-                }
-                return Err(Error.fromHttp(e))
+        let res = try { httpClient.send(req).await? } except e {
+            if attempt < 3 {
+                attempt += 1
+                time.sleep(Duration.fromMillis(retryBackoffMs(attempt))).await
+                continue
             }
+            raise e
         }
         let code = res.status().asUint16()
         if code == 401 && !useAuth && client.hasToken() {
@@ -375,9 +372,9 @@ internal async func sendApiGet(
             continue
         }
         if !res.status().isSuccess() {
-            return Err(mapHubError(res.status(), res.headers(), useAuth && client.hasToken(), context))
+            raise mapHubError(res.status(), res.headers(), useAuth && client.hasToken(), context)
         }
-        return Ok(res)
+        return res
     }
 }
 
@@ -386,28 +383,25 @@ internal func sendApiGetBlocking(
     url: &string,
     forceAuth: bool,
     context: &string,
-) -> HfResult<http.Response> {
+) raises Error -> http.Response {
     if client.offline {
-        return Err(Error.fromString(
+        raise Error.fromString(
             ErrorKind.Offline,
             format("{context}: offline mode is enabled and cannot reach the network"),
-        ))
+        )
     }
     let httpClient = client.apiHttpClient()
     var useAuth = forceAuth || !client.disableImplicitToken
     var attempt: uint = 0
     loop {
         let req = attachAuthIfAllowed(client, http.Request.get(url)?, url, useAuth)
-        let res = match httpClient.sendBlocking(req) {
-            Ok(r) => r
-            Err(e) => {
-                if attempt < 3 {
-                    attempt += 1
-                    thread.sleep(Duration.fromMillis(retryBackoffMs(attempt)))
-                    continue
-                }
-                return Err(Error.fromHttp(e))
+        let res = try { httpClient.sendBlocking(req)? } except e {
+            if attempt < 3 {
+                attempt += 1
+                thread.sleep(Duration.fromMillis(retryBackoffMs(attempt)))
+                continue
             }
+            raise e
         }
         let code = res.status().asUint16()
         if code == 401 && !useAuth && client.hasToken() {
@@ -426,18 +420,18 @@ internal func sendApiGetBlocking(
             continue
         }
         if !res.status().isSuccess() {
-            return Err(mapHubError(res.status(), res.headers(), useAuth && client.hasToken(), context))
+            raise mapHubError(res.status(), res.headers(), useAuth && client.hasToken(), context)
         }
-        return Ok(res)
+        return res
     }
 }
 
 // --- JSON response parsers ---
 
-func parseRepoInfo(body: &[uint8], fallbackId: &RepoId) -> HfResult<RepoInfo> {
+func parseRepoInfo(body: &[uint8], fallbackId: &RepoId) raises Error -> RepoInfo {
     let raw: json.Value = json.fromSlice(body)?
     let Some(obj) = raw.asObject() else {
-        return Err(Error.new(ErrorKind.InvalidResponse, "repo info response is not a JSON object"))
+        raise Error.new(ErrorKind.InvalidResponse, "repo info response is not a JSON object")
     }
     let id = match obj.get("id").andThen(func(v) { v.asStr() }) {
         Some(s) => String.from(s)
@@ -485,13 +479,13 @@ func parseRepoInfo(body: &[uint8], fallbackId: &RepoId) -> HfResult<RepoInfo> {
             i += 1
         }
     }
-    Ok(RepoInfo { id, commit, private, gated, tags, lastModified, files, raw })
+    RepoInfo { id, commit, private, gated, tags, lastModified, files, raw }
 }
 
-func parseTreePage(body: &[uint8], out: &mut Vec<FileEntry>) -> HfResult<()> {
+func parseTreePage(body: &[uint8], out: &mut Vec<FileEntry>) raises Error {
     let raw: json.Value = json.fromSlice(body)?
     let Some(arr) = raw.asArray() else {
-        return Err(Error.new(ErrorKind.InvalidResponse, "tree response is not a JSON array"))
+        raise Error.new(ErrorKind.InvalidResponse, "tree response is not a JSON array")
     }
     var i: uint = 0
     while i < arr.len() {
@@ -529,20 +523,19 @@ func parseTreePage(body: &[uint8], out: &mut Vec<FileEntry>) -> HfResult<()> {
         }
         i += 1
     }
-    Ok(())
 }
 
-func parseWhoAmI(body: &[uint8]) -> HfResult<WhoAmI> {
+func parseWhoAmI(body: &[uint8]) raises Error -> WhoAmI {
     let raw: json.Value = json.fromSlice(body)?
     let Some(obj) = raw.asObject() else {
-        return Err(Error.new(ErrorKind.InvalidResponse, "whoami response is not a JSON object"))
+        raise Error.new(ErrorKind.InvalidResponse, "whoami response is not a JSON object")
     }
     if let Some(errMsg) = obj.get("error").andThen(func(v) { v.asStr() }) {
-        return Err(Error.fromString(ErrorKind.Unauthorized, format("whoami: {errMsg}")))
+        raise Error.fromString(ErrorKind.Unauthorized, format("whoami: {errMsg}"))
     }
     let name = match obj.get("name").andThen(func(v) { v.asStr() }) {
         Some(s) => String.from(s)
-        None => return Err(Error.new(ErrorKind.InvalidResponse, "whoami response missing `name`"))
+        None => raise Error.new(ErrorKind.InvalidResponse, "whoami response missing `name`")
     }
     let fullName = match obj.get("fullname").andThen(func(v) { v.asStr() }) {
         Some(s) => Some(String.from(s))
@@ -552,78 +545,59 @@ func parseWhoAmI(body: &[uint8]) -> HfResult<WhoAmI> {
         Some(s) => String.from(s)
         None => String.from("user")
     }
-    Ok(WhoAmI { name, fullName, accountType, raw })
+    WhoAmI { name, fullName, accountType, raw }
 }
 
 // --- Public API methods on Client and Repo ---
 
 implement Client {
     /// Returns identity information for the configured authentication token.
-    public async func whoami(&self) -> HfResult<WhoAmI> {
+    public async func whoami(&self) raises Error -> WhoAmI {
         let client = self.clone()
         Box.pin(async {
             let url = whoamiUrl(client.endpoint.asStr())
             let res = sendApiGet(&client, url.asStr(), true, "whoami").await?
             parseWhoAmI(res.body().asSlice())
-        }).await
+        }).await?
     }
 
     /// Blocking form of `Client.whoami()`.
-    public func whoamiBlocking(&self) -> HfResult<WhoAmI> {
+    public func whoamiBlocking(&self) raises Error -> WhoAmI {
         let url = whoamiUrl(self.endpoint.asStr())
         let res = sendApiGetBlocking(self, url.asStr(), true, "whoami")?
-        parseWhoAmI(res.body().asSlice())
+        parseWhoAmI(res.body().asSlice())?
     }
 }
 
 implement Repo {
     /// Fetches repository metadata (commit hash, privacy, gated status, tags, files).
-    public async func info(&self) -> HfResult<RepoInfo> {
+    public async func info(&self) raises Error -> RepoInfo {
         let repo = self.clone()
         Box.pin(async {
             let url = repoInfoUrl(repo.client.endpoint.asStr(), &repo.id, repo.revision.asStr())
             let ctx = format("{}@{}", repo.id, repo.revision)
             let res = sendApiGet(&repo.client, url.asStr(), false, ctx.asStr()).await?
             parseRepoInfo(res.body().asSlice(), &repo.id)
-        }).await
+        }).await?
     }
 
     /// Blocking form of `Repo.info()`.
-    public func infoBlocking(&self) -> HfResult<RepoInfo> {
+    public func infoBlocking(&self) raises Error -> RepoInfo {
         let url = repoInfoUrl(self.client.endpoint.asStr(), &self.id, self.revision.asStr())
         let ctx = format("{}@{}", self.id, self.revision)
         let res = sendApiGetBlocking(&self.client, url.asStr(), false, ctx.asStr())?
-        parseRepoInfo(res.body().asSlice(), &self.id)
+        parseRepoInfo(res.body().asSlice(), &self.id)?
     }
 
     /// Lists every file in the repository at this revision, following every
     /// `Link: <...>; rel="next"` pagination header.
-    public async func listFiles(&self) -> HfResult<Vec<FileEntry>> {
+    public async func listFiles(&self) raises Error -> Vec<FileEntry> {
         let repo = self.clone()
-        Box.pin(async {
-            var nextUrl = treeUrl(repo.client.endpoint.asStr(), &repo.id, repo.revision.asStr())
-            let ctx = format("{}@{} tree", repo.id, repo.revision)
-            var out: Vec<FileEntry> = Vec.new()
-            var pages: uint = 0
-            loop {
-                let res = sendApiGet(&repo.client, nextUrl.asStr(), false, ctx.asStr()).await?
-                parseTreePage(res.body().asSlice(), &mut out)?
-                match res.header("link").andThen(parseNextLink) {
-                    Some(rawNext) => {
-                        pages += 1
-                        if pages > 1000 {
-                            return Err(Error.new(ErrorKind.InvalidResponse, "too many tree pagination pages"))
-                        }
-                        nextUrl = resolveLocationUrl(nextUrl.asStr(), rawNext.asStr())?
-                    }
-                    None => return Ok(out)
-                }
-            }
-        }).await
+        Box.pin(async { listFilesInner(&repo).await }).await?
     }
 
     /// Blocking form of `Repo.listFiles()`.
-    public func listFilesBlocking(&self) -> HfResult<Vec<FileEntry>> {
+    public func listFilesBlocking(&self) raises Error -> Vec<FileEntry> {
         var nextUrl = treeUrl(self.client.endpoint.asStr(), &self.id, self.revision.asStr())
         let ctx = format("{}@{} tree", self.id, self.revision)
         var out: Vec<FileEntry> = Vec.new()
@@ -631,54 +605,59 @@ implement Repo {
         loop {
             let res = sendApiGetBlocking(&self.client, nextUrl.asStr(), false, ctx.asStr())?
             parseTreePage(res.body().asSlice(), &mut out)?
-            match res.header("link").andThen(parseNextLink) {
-                Some(rawNext) => {
-                    pages += 1
-                    if pages > 1000 {
-                        return Err(Error.new(ErrorKind.InvalidResponse, "too many tree pagination pages"))
-                    }
-                    nextUrl = resolveLocationUrl(nextUrl.asStr(), rawNext.asStr())?
-                }
-                None => return Ok(out)
+            let Some(rawNext) = res.header("link").andThen(parseNextLink) else { return out }
+            pages += 1
+            if pages > 1000 {
+                raise Error.new(ErrorKind.InvalidResponse, "too many tree pagination pages")
             }
+            nextUrl = resolveLocationUrl(nextUrl.asStr(), rawNext.asStr())?
         }
     }
 
     /// Checks whether `path` exists in this repository at this revision.
-    public async func fileExists(&self, path: &string) -> HfResult<bool> {
+    public async func fileExists(&self, path: &string) raises Error -> bool {
         let repo = self.clone()
         let p = String.from(path)
-        Box.pin(async {
-            if repo.client.offline {
-                return Ok(repo.client.cache().find(&repo.id, repo.revision.asStr(), p.asStr())?.isSome())
-            }
-            match headFile(&repo.client, &repo.id, repo.revision.asStr(), p.asStr()).await {
-                Ok(_) => Ok(true)
-                Err(e) => {
-                    if e.kind() == ErrorKind.EntryNotFound {
-                        Ok(false)
-                    } else {
-                        Err(e)
-                    }
-                }
-            }
-        }).await
+        Box.pin(async { fileExistsInner(&repo, p.asStr()).await }).await?
     }
 
     /// Blocking form of `Repo.fileExists()`.
-    public func fileExistsBlocking(&self, path: &string) -> HfResult<bool> {
+    public func fileExistsBlocking(&self, path: &string) raises Error -> bool {
         if self.client.offline {
-            return Ok(self.client.cache().find(&self.id, self.revision.asStr(), path)?.isSome())
+            return self.client.cache().find(&self.id, self.revision.asStr(), path)?.isSome()
         }
-        match headFileBlocking(&self.client, &self.id, self.revision.asStr(), path) {
-            Ok(_) => Ok(true)
-            Err(e) => {
-                if e.kind() == ErrorKind.EntryNotFound {
-                    Ok(false)
-                } else {
-                    Err(e)
-                }
-            }
+        try { headFileBlocking(&self.client, &self.id, self.revision.asStr(), path)? } except e {
+            if e.kind() == ErrorKind.EntryNotFound { return false }
+            raise e
         }
+        true
     }
+}
+
+async func listFilesInner(repo: &Repo) raises Error -> Vec<FileEntry> {
+    var nextUrl = treeUrl(repo.client.endpoint.asStr(), &repo.id, repo.revision.asStr())
+    let ctx = format("{}@{} tree", repo.id, repo.revision)
+    var out: Vec<FileEntry> = Vec.new()
+    var pages: uint = 0
+    loop {
+        let res = sendApiGet(&repo.client, nextUrl.asStr(), false, ctx.asStr()).await?
+        parseTreePage(res.body().asSlice(), &mut out)?
+        let Some(rawNext) = res.header("link").andThen(parseNextLink) else { return out }
+        pages += 1
+        if pages > 1000 {
+            raise Error.new(ErrorKind.InvalidResponse, "too many tree pagination pages")
+        }
+        nextUrl = resolveLocationUrl(nextUrl.asStr(), rawNext.asStr())?
+    }
+}
+
+async func fileExistsInner(repo: &Repo, path: &string) raises Error -> bool {
+    if repo.client.offline {
+        return repo.client.cache().find(&repo.id, repo.revision.asStr(), path)?.isSome()
+    }
+    try { headFile(&repo.client, &repo.id, repo.revision.asStr(), path).await? } except e {
+        if e.kind() == ErrorKind.EntryNotFound { return false }
+        raise e
+    }
+    true
 }

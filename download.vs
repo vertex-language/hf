@@ -41,17 +41,17 @@ func extractHeadMetadata(
     rev: &string,
     res: &http.Response,
     context: &string,
-) -> HfResult<HeadMetadata> {
+) raises Error -> HeadMetadata {
     let commit = match res.header("x-repo-commit") {
         Some(c) if !c.trim().isEmpty() => String.from(c.trim())
         _ => {
             if isHexLen(rev, 40) {
                 String.from(rev)
             } else {
-                return Err(Error.fromString(
+                raise Error.fromString(
                     ErrorKind.InvalidResponse,
                     format("{context}: missing `x-repo-commit` header"),
-                ))
+                )
             }
         }
     }
@@ -60,10 +60,10 @@ func extractHeadMetadata(
         _ => match res.header("etag") {
             Some(e) if !e.trim().isEmpty() => e
             _ => {
-                return Err(Error.fromString(
+                raise Error.fromString(
                     ErrorKind.InvalidResponse,
                     format("{context}: missing `x-linked-etag` / `etag` header"),
-                ))
+                )
             }
         }
     }
@@ -75,10 +75,10 @@ func extractHeadMetadata(
     let location = if res.status().isRedirection() {
         match res.header("location") {
             Some(loc) => resolveLocationUrl(resolveUrl, loc)?
-            None => return Err(Error.fromString(
+            None => raise Error.fromString(
                 ErrorKind.InvalidResponse,
                 format("{context}: redirect response missing `location` header"),
-            ))
+            )
         }
     } else {
         String.from(resolveUrl)
@@ -87,7 +87,7 @@ func extractHeadMetadata(
         Some(x) if !x.trim().isEmpty() => Some(String.from(x.trim()))
         _ => None
     }
-    Ok(HeadMetadata { commit, etag, size, location, xetHash })
+    HeadMetadata { commit, etag, size, location, xetHash }
 }
 
 internal async func headFile(
@@ -95,7 +95,7 @@ internal async func headFile(
     id: &RepoId,
     rev: &string,
     path: &string,
-) -> HfResult<HeadMetadata> {
+) raises Error -> HeadMetadata {
     let url = resolveFileUrl(client.endpoint.asStr(), id, rev, path)
     let ctx = format("{id}@{rev}/{path}")
     let httpClient = client.headHttpClient()
@@ -103,16 +103,13 @@ internal async func headFile(
     var attempt: uint = 0
     loop {
         let req = attachAuthIfAllowed(client, http.Request.head(url.asStr())?, url.asStr(), useAuth)
-        let res = match httpClient.send(req).await {
-            Ok(r) => r
-            Err(e) => {
-                if attempt < 3 {
-                    attempt += 1
-                    time.sleep(Duration.fromMillis(retryBackoffMs(attempt))).await
-                    continue
-                }
-                return Err(Error.fromHttp(e))
+        let res = try { httpClient.send(req).await? } except e {
+            if attempt < 3 {
+                attempt += 1
+                time.sleep(Duration.fromMillis(retryBackoffMs(attempt))).await
+                continue
             }
+            raise e
         }
         let code = res.status().asUint16()
         if code == 401 && !useAuth && client.hasToken() {
@@ -131,9 +128,9 @@ internal async func headFile(
             continue
         }
         if res.status().isSuccess() || res.status().isRedirection() {
-            return extractHeadMetadata(url.asStr(), rev, &res, ctx.asStr())
+            return extractHeadMetadata(url.asStr(), rev, &res, ctx.asStr())?
         }
-        return Err(mapHubError(res.status(), res.headers(), useAuth && client.hasToken(), ctx.asStr()))
+        raise mapHubError(res.status(), res.headers(), useAuth && client.hasToken(), ctx.asStr())
     }
 }
 
@@ -142,7 +139,7 @@ internal func headFileBlocking(
     id: &RepoId,
     rev: &string,
     path: &string,
-) -> HfResult<HeadMetadata> {
+) raises Error -> HeadMetadata {
     let url = resolveFileUrl(client.endpoint.asStr(), id, rev, path)
     let ctx = format("{id}@{rev}/{path}")
     let httpClient = client.headHttpClient()
@@ -150,16 +147,13 @@ internal func headFileBlocking(
     var attempt: uint = 0
     loop {
         let req = attachAuthIfAllowed(client, http.Request.head(url.asStr())?, url.asStr(), useAuth)
-        let res = match httpClient.sendBlocking(req) {
-            Ok(r) => r
-            Err(e) => {
-                if attempt < 3 {
-                    attempt += 1
-                    thread.sleep(Duration.fromMillis(retryBackoffMs(attempt)))
-                    continue
-                }
-                return Err(Error.fromHttp(e))
+        let res = try { httpClient.sendBlocking(req)? } except e {
+            if attempt < 3 {
+                attempt += 1
+                thread.sleep(Duration.fromMillis(retryBackoffMs(attempt)))
+                continue
             }
+            raise e
         }
         let code = res.status().asUint16()
         if code == 401 && !useAuth && client.hasToken() {
@@ -178,22 +172,22 @@ internal func headFileBlocking(
             continue
         }
         if res.status().isSuccess() || res.status().isRedirection() {
-            return extractHeadMetadata(url.asStr(), rev, &res, ctx.asStr())
+            return extractHeadMetadata(url.asStr(), rev, &res, ctx.asStr())?
         }
-        return Err(mapHubError(res.status(), res.headers(), useAuth && client.hasToken(), ctx.asStr()))
+        raise mapHubError(res.status(), res.headers(), useAuth && client.hasToken(), ctx.asStr())
     }
 }
 
 // --- Streaming hash verification ---
 
-enum StreamHasher {
+internal enum StreamHasher {
     Sha256(Sha256)
     GitSha1(Sha1)
     None
 }
 
 implement StreamHasher {
-    func forEtag(etag: &string, expectedTotalSize: Option<uint64>) -> StreamHasher {
+    internal func forEtag(etag: &string, expectedTotalSize: Option<uint64>) -> StreamHasher {
         if isHexLen(etag, 64) {
             return StreamHasher.Sha256(Sha256.new())
         }
@@ -208,7 +202,7 @@ implement StreamHasher {
         StreamHasher.None
     }
 
-    func update(&mut self, data: &[uint8]) {
+    internal func update(&mut self, data: &[uint8]) {
         match self {
             StreamHasher.Sha256(h) => h.update(data)
             StreamHasher.GitSha1(h) => h.update(data)
@@ -216,30 +210,26 @@ implement StreamHasher {
         }
     }
 
-    func verify(self, etag: &string, context: &string) -> HfResult<()> {
-        let expected = toLowerAscii(etag)
-        match self {
-            StreamHasher.Sha256(h) => {
-                let actual = h.finalize().toHex()
-                if actual != expected {
-                    return Err(Error.fromString(
-                        ErrorKind.Checksum,
-                        format("{context}: SHA-256 mismatch (expected {expected}, got {actual})"),
-                    ))
-                }
-                Ok(())
-            }
-            StreamHasher.GitSha1(h) => {
-                let actual = h.finalize().toHex()
-                if actual != expected {
-                    return Err(Error.fromString(
-                        ErrorKind.Checksum,
-                        format("{context}: git blob SHA-1 mismatch (expected {expected}, got {actual})"),
-                    ))
-                }
-                Ok(())
-            }
-            StreamHasher.None => Ok(())
+    /// The hash of what was read, in hex, if it isn't `etag`.
+    internal func mismatch(self, etag: &string) -> Option<string> {
+        let actual = match self {
+            StreamHasher.Sha256(h) => h.finalize().toHex()
+            StreamHasher.GitSha1(h) => h.finalize().toHex()
+            StreamHasher.None => return None
+        }
+        if actual == toLowerAscii(etag) { None } else { Some(actual) }
+    }
+
+    func verify(self, etag: &string, context: &string) raises Error {
+        let name = match &self {
+            StreamHasher.Sha256(_) => "SHA-256"
+            _ => "git blob SHA-1"
+        }
+        if let Some(actual) = self.mismatch(etag) {
+            raise Error.fromString(
+                ErrorKind.Checksum,
+                format("{context}: {name} mismatch (expected {}, got {actual})", toLowerAscii(etag)),
+            )
         }
     }
 }
@@ -255,7 +245,7 @@ async func streamToBlobAsync(
     relPath: &string,
     filesDone: uint,
     filesTotal: uint,
-) -> HfResult<()> {
+) raises Error {
     if let Some(parent) = incompletePath.parent() {
         if !parent.isEmpty() {
             fs.createDirAll(parent).await?
@@ -266,26 +256,20 @@ async func streamToBlobAsync(
     var attempt: uint = 0
 
     loop {
-        let existingLen: uint64 = match fs.metadata(incompletePath.asStr()).await {
-            Ok(m) => m.len()
-            Err(_) => 0
-        }
+        let existingLen: uint64 = try { fs.metadata(incompletePath.asStr()).await?.len() } except { 0 }
         var req = http.Request.get(meta.location.asStr())?
         req = attachAuthIfAllowed(client, req, meta.location.asStr(), false)
         if existingLen > 0 {
             req = req.withRangeFrom(existingLen)
         }
 
-        var res = match httpClient.sendStreaming(req).await {
-            Ok(r) => r
-            Err(e) => {
-                if attempt + 1 < maxAttempts {
-                    attempt += 1
-                    time.sleep(Duration.fromMillis(retryBackoffMs(attempt))).await
-                    continue
-                }
-                return Err(Error.fromHttp(e))
+        var res = try { httpClient.sendStreaming(req).await? } except e {
+            if attempt + 1 < maxAttempts {
+                attempt += 1
+                time.sleep(Duration.fromMillis(retryBackoffMs(attempt))).await
+                continue
             }
+            raise e
         }
 
         let status = res.status()
@@ -307,7 +291,7 @@ async func streamToBlobAsync(
             continue
         }
         if !status.isSuccess() {
-            return Err(mapHubError(status, res.headers(), client.hasToken(), relPath))
+            raise mapHubError(status, res.headers(), client.hasToken(), relPath)
         }
 
         // Determine whether the server honored our Range resume.
@@ -363,26 +347,22 @@ async func streamToBlobAsync(
         var chunk: Vec<uint8> = vec[0 as uint8; 65536]
         var streamFailed: Option<io.Error> = None
         loop {
-            match res.read(chunk.asMutSlice()).await {
-                Ok(0) => break
-                Ok(n) => {
-                    let slice = &chunk.asSlice()[..n]
-                    file.writeAll(slice).await?
-                    hasher.update(slice)
-                    written += n as uint64
-                    client.emitProgress(&Progress {
-                        path: String.from(relPath),
-                        done: written,
-                        total: totalSize,
-                        filesDone,
-                        filesTotal,
-                    })
-                }
-                Err(e) => {
-                    streamFailed = Some(e)
-                    break
-                }
+            let n = try { res.read(chunk.asMutSlice()).await? } except e {
+                streamFailed = Some(e)
+                break
             }
+            if n == 0 { break }
+            let slice = &chunk.asSlice()[..n]
+            file.writeAll(slice).await?
+            hasher.update(slice)
+            written += n as uint64
+            client.emitProgress(&Progress {
+                path: String.from(relPath),
+                done: written,
+                total: totalSize,
+                filesDone,
+                filesTotal,
+            })
         }
         file.flush().await?
 
@@ -392,7 +372,7 @@ async func streamToBlobAsync(
                 time.sleep(Duration.fromMillis(retryBackoffMs(attempt))).await
                 continue
             }
-            return Err(Error.fromIo(err))
+            raise err
         }
 
         if let Some(expected) = totalSize {
@@ -403,10 +383,10 @@ async func streamToBlobAsync(
                     continue
                 }
                 let _ = fs.removeFile(incompletePath.asStr()).await
-                return Err(Error.fromString(
+                raise Error.fromString(
                     ErrorKind.Checksum,
                     format("{relPath}: size mismatch (expected {expected} bytes, got {written})"),
-                ))
+                )
             }
         }
 
@@ -415,23 +395,25 @@ async func streamToBlobAsync(
         if isHexLen(meta.etag.asStr(), 40) && totalSize.isNone() {
             let pStr = incompletePath.asStr().toString()
             let etagStr = meta.etag.clone()
-            let check = task.spawnBlocking(func() -> HfResult<Result<(), string>> {
-                verifyFileMatchesEtag(pStr.asStr(), etagStr.asStr())
+            let mismatch = task.spawnBlocking(func() raises Error -> Option<string> {
+                hashMismatch(pStr.asStr(), etagStr.asStr())?
             }).await?
-            if let Err(actual) = check {
+            if let Some(actual) = mismatch {
                 let _ = fs.removeFile(incompletePath.asStr()).await
-                return Err(Error.fromString(
+                raise Error.fromString(
                     ErrorKind.Checksum,
                     format("{relPath}: git blob SHA-1 mismatch (expected {}, got {actual})", meta.etag),
-                ))
+                )
             }
-        } else if let Err(e) = hasher.verify(meta.etag.asStr(), relPath) {
-            let _ = fs.removeFile(incompletePath.asStr()).await
-            return Err(e)
+        } else {
+            try { hasher.verify(meta.etag.asStr(), relPath)? } except e {
+                let _ = fs.removeFile(incompletePath.asStr()).await
+                raise e
+            }
         }
 
         fs.rename(incompletePath.asStr(), blobPath.asStr()).await?
-        return Ok(())
+        return
     }
 }
 
@@ -444,7 +426,7 @@ func streamToBlobBlocking(
     relPath: &string,
     filesDone: uint,
     filesTotal: uint,
-) -> HfResult<()> {
+) raises Error {
     if let Some(parent) = incompletePath.parent() {
         if !parent.isEmpty() {
             fs.createDirAllBlocking(parent)?
@@ -455,26 +437,20 @@ func streamToBlobBlocking(
     var attempt: uint = 0
 
     loop {
-        let existingLen: uint64 = match fs.metadataBlocking(incompletePath.asStr()) {
-            Ok(m) => m.len()
-            Err(_) => 0
-        }
+        let existingLen: uint64 = try { fs.metadataBlocking(incompletePath.asStr())?.len() } except { 0 }
         var req = http.Request.get(meta.location.asStr())?
         req = attachAuthIfAllowed(client, req, meta.location.asStr(), false)
         if existingLen > 0 {
             req = req.withRangeFrom(existingLen)
         }
 
-        var res = match httpClient.sendStreamingBlocking(req) {
-            Ok(r) => r
-            Err(e) => {
-                if attempt + 1 < maxAttempts {
-                    attempt += 1
-                    thread.sleep(Duration.fromMillis(retryBackoffMs(attempt)))
-                    continue
-                }
-                return Err(Error.fromHttp(e))
+        var res = try { httpClient.sendStreamingBlocking(req)? } except e {
+            if attempt + 1 < maxAttempts {
+                attempt += 1
+                thread.sleep(Duration.fromMillis(retryBackoffMs(attempt)))
+                continue
             }
+            raise e
         }
 
         let status = res.status()
@@ -495,7 +471,7 @@ func streamToBlobBlocking(
             continue
         }
         if !status.isSuccess() {
-            return Err(mapHubError(status, res.headers(), client.hasToken(), relPath))
+            raise mapHubError(status, res.headers(), client.hasToken(), relPath)
         }
 
         let resumed = existingLen > 0
@@ -549,26 +525,22 @@ func streamToBlobBlocking(
         var chunk: Vec<uint8> = vec[0 as uint8; 65536]
         var streamFailed: Option<io.Error> = None
         loop {
-            match res.readBlocking(chunk.asMutSlice()) {
-                Ok(0) => break
-                Ok(n) => {
-                    let slice = &chunk.asSlice()[..n]
-                    file.writeAllBlocking(slice)?
-                    hasher.update(slice)
-                    written += n as uint64
-                    client.emitProgress(&Progress {
-                        path: String.from(relPath),
-                        done: written,
-                        total: totalSize,
-                        filesDone,
-                        filesTotal,
-                    })
-                }
-                Err(e) => {
-                    streamFailed = Some(e)
-                    break
-                }
+            let n = try { res.readBlocking(chunk.asMutSlice())? } except e {
+                streamFailed = Some(e)
+                break
             }
+            if n == 0 { break }
+            let slice = &chunk.asSlice()[..n]
+            file.writeAllBlocking(slice)?
+            hasher.update(slice)
+            written += n as uint64
+            client.emitProgress(&Progress {
+                path: String.from(relPath),
+                done: written,
+                total: totalSize,
+                filesDone,
+                filesTotal,
+            })
         }
         file.flushBlocking()?
 
@@ -578,7 +550,7 @@ func streamToBlobBlocking(
                 thread.sleep(Duration.fromMillis(retryBackoffMs(attempt)))
                 continue
             }
-            return Err(Error.fromIo(err))
+            raise err
         }
 
         if let Some(expected) = totalSize {
@@ -589,28 +561,30 @@ func streamToBlobBlocking(
                     continue
                 }
                 let _ = fs.removeFileBlocking(incompletePath.asStr())
-                return Err(Error.fromString(
+                raise Error.fromString(
                     ErrorKind.Checksum,
                     format("{relPath}: size mismatch (expected {expected} bytes, got {written})"),
-                ))
+                )
             }
         }
 
         if isHexLen(meta.etag.asStr(), 40) && totalSize.isNone() {
-            if let Err(actual) = verifyFileMatchesEtag(incompletePath.asStr(), meta.etag.asStr())? {
+            if let Some(actual) = hashMismatch(incompletePath.asStr(), meta.etag.asStr())? {
                 let _ = fs.removeFileBlocking(incompletePath.asStr())
-                return Err(Error.fromString(
+                raise Error.fromString(
                     ErrorKind.Checksum,
                     format("{relPath}: git blob SHA-1 mismatch (expected {}, got {actual})", meta.etag),
-                ))
+                )
             }
-        } else if let Err(e) = hasher.verify(meta.etag.asStr(), relPath) {
-            let _ = fs.removeFileBlocking(incompletePath.asStr())
-            return Err(e)
+        } else {
+            try { hasher.verify(meta.etag.asStr(), relPath)? } except e {
+                let _ = fs.removeFileBlocking(incompletePath.asStr())
+                raise e
+            }
         }
 
         fs.renameBlocking(incompletePath.asStr(), blobPath.asStr())?
-        return Ok(())
+        return
     }
 }
 
@@ -630,22 +604,15 @@ func localDirMatches(localDir: &Path, relPath: &string, expectedEtag: &string) -
         return false
     }
     let mp = localDirMetaPath(localDir, relPath)
-    match fs.readTextBlocking(mp.asStr()) {
-        Ok(text) => {
-            var lineIdx: uint = 0
-            for line in text.lines() {
-                if lineIdx == 1 {
-                    return line.trim() == expectedEtag
-                }
-                lineIdx += 1
-            }
-            false
-        }
-        Err(_) => false
+    let Ok(text) = fs.readTextBlocking(mp.asStr()) else { return false }
+    // The etag is on the second line.
+    match text.lines().nth(1) {
+        Some(line) => line.trim() == expectedEtag
+        None => false
     }
 }
 
-func writeLocalDirMetaBlocking(localDir: &Path, relPath: &string, commit: &string, etag: &string, size: uint64) -> HfResult<()> {
+func writeLocalDirMetaBlocking(localDir: &Path, relPath: &string, commit: &string, etag: &string, size: uint64) raises Error {
     let mp = localDirMetaPath(localDir, relPath)
     if let Some(parent) = mp.parent() {
         if !parent.isEmpty() {
@@ -654,7 +621,6 @@ func writeLocalDirMetaBlocking(localDir: &Path, relPath: &string, commit: &strin
     }
     let body = format("{commit}\n{etag}\n{size}\n")
     fs.writeTextBlocking(mp.asStr(), body.asStr())?
-    Ok(())
 }
 
 // --- Core single-file download (shared by `downloadFile` and `downloadSnapshot`) ---
@@ -668,25 +634,23 @@ async func downloadFileInner(
     localDir: Option<&Path>,
     filesDone: uint,
     filesTotal: uint,
-) -> HfResult<Path> {
+) raises Error -> Path {
     let cache = client.cache()
 
     if client.offline {
         if let Some(ld) = localDir {
             let dest = ld.join(relPath)
             if fs.exists(dest.asStr()).await {
-                return Ok(dest)
+                return dest
             }
         }
-        match cache.find(id, rev, relPath)? {
-            Some(p) => return Ok(p)
-            None => {
-                return Err(Error.fromString(
-                    ErrorKind.NotCached,
-                    format("{id}@{rev}/{relPath}: not in cache and offline mode is enabled"),
-                ))
-            }
+        if let Some(p) = cache.find(id, rev, relPath)? {
+            return p
         }
+        raise Error.fromString(
+            ErrorKind.NotCached,
+            format("{id}@{rev}/{relPath}: not in cache and offline mode is enabled"),
+        )
     }
 
     let meta = headFile(client, id, rev, relPath).await?
@@ -695,7 +659,7 @@ async func downloadFileInner(
     if let Some(ld) = localDir {
         let dest = ld.join(relPath)
         if !force && localDirMatches(ld, relPath, meta.etag.asStr()) {
-            return Ok(dest)
+            return dest
         }
         if let Some(parent) = dest.parent() {
             if !parent.isEmpty() {
@@ -708,18 +672,15 @@ async func downloadFileInner(
             .join("download")
             .join(format("{}.incomplete", meta.etag).asStr())
         streamToBlobAsync(client, &meta, &inc, &dest, relPath, filesDone, filesTotal).await?
-        let finalSize = match fs.metadata(dest.asStr()).await {
-            Ok(m) => m.len()
-            Err(_) => meta.size.unwrapOr(0)
-        }
+        let finalSize = try { fs.metadata(dest.asStr()).await?.len() } except { meta.size.unwrapOr(0) }
         let ldOwned = ld.clone()
         let rpOwned = String.from(relPath)
         let commitOwned = meta.commit.clone()
         let etagOwned = meta.etag.clone()
-        task.spawnBlocking(func() -> HfResult<()> {
-            writeLocalDirMetaBlocking(&ldOwned, rpOwned.asStr(), commitOwned.asStr(), etagOwned.asStr(), finalSize)
+        task.spawnBlocking(func() raises Error {
+            writeLocalDirMetaBlocking(&ldOwned, rpOwned.asStr(), commitOwned.asStr(), etagOwned.asStr(), finalSize)?
         }).await?
-        return Ok(dest)
+        return dest
     }
 
     // Shared cache mode.
@@ -727,8 +688,8 @@ async func downloadFileInner(
     let idForRef = id.clone()
     let revForRef = String.from(rev)
     let commitForRef = meta.commit.clone()
-    task.spawnBlocking(func() -> HfResult<()> {
-        writeRefBlocking(&cacheForRef, &idForRef, revForRef.asStr(), commitForRef.asStr())
+    task.spawnBlocking(func() raises Error {
+        writeRefBlocking(&cacheForRef, &idForRef, revForRef.asStr(), commitForRef.asStr())?
     }).await?
 
     let lockPath = cache.lockPath(id, meta.etag.asStr())
@@ -746,15 +707,13 @@ async func downloadFileInner(
     let snapPath = cache.snapshotFile(id, meta.commit.asStr(), relPath)
 
     let blobExists = fs.exists(blobPath.asStr()).await
-    let downloadRes = if force || !blobExists {
-        streamToBlobAsync(client, &meta, &incompletePath, &blobPath, relPath, filesDone, filesTotal).await
-    } else {
-        Ok(())
-    }
-
-    if let Err(e) = downloadRes {
-        let _ = lockFile.unlock().await
-        return Err(e)
+    if force || !blobExists {
+        try {
+            streamToBlobAsync(client, &meta, &incompletePath, &blobPath, relPath, filesDone, filesTotal).await?
+        } except e {
+            let _ = lockFile.unlock().await
+            raise e
+        }
     }
 
     let bpClone = blobPath.clone()
@@ -762,13 +721,13 @@ async func downloadFileInner(
     let rpClone = String.from(relPath)
     let etagClone = meta.etag.clone()
     let disableSym = cache.disableSymlinks
-    let linkRes = task.spawnBlocking(func() -> HfResult<()> {
-        linkOrCopyBlobBlocking(&bpClone, &spClone, rpClone.asStr(), etagClone.asStr(), disableSym)
+    let linkRes = task.spawnBlocking(func() raises Error {
+        linkOrCopyBlobBlocking(&bpClone, &spClone, rpClone.asStr(), etagClone.asStr(), disableSym)?
     }).await
 
     let _ = lockFile.unlock().await
     linkRes?
-    Ok(snapPath)
+    snapPath
 }
 
 func downloadFileInnerBlocking(
@@ -780,25 +739,23 @@ func downloadFileInnerBlocking(
     localDir: Option<&Path>,
     filesDone: uint,
     filesTotal: uint,
-) -> HfResult<Path> {
+) raises Error -> Path {
     let cache = client.cache()
 
     if client.offline {
         if let Some(ld) = localDir {
             let dest = ld.join(relPath)
             if fs.existsBlocking(dest.asStr()) {
-                return Ok(dest)
+                return dest
             }
         }
-        match cache.find(id, rev, relPath)? {
-            Some(p) => return Ok(p)
-            None => {
-                return Err(Error.fromString(
-                    ErrorKind.NotCached,
-                    format("{id}@{rev}/{relPath}: not in cache and offline mode is enabled"),
-                ))
-            }
+        if let Some(p) = cache.find(id, rev, relPath)? {
+            return p
         }
+        raise Error.fromString(
+            ErrorKind.NotCached,
+            format("{id}@{rev}/{relPath}: not in cache and offline mode is enabled"),
+        )
     }
 
     let meta = headFileBlocking(client, id, rev, relPath)?
@@ -806,7 +763,7 @@ func downloadFileInnerBlocking(
     if let Some(ld) = localDir {
         let dest = ld.join(relPath)
         if !force && localDirMatches(ld, relPath, meta.etag.asStr()) {
-            return Ok(dest)
+            return dest
         }
         if let Some(parent) = dest.parent() {
             if !parent.isEmpty() {
@@ -819,12 +776,9 @@ func downloadFileInnerBlocking(
             .join("download")
             .join(format("{}.incomplete", meta.etag).asStr())
         streamToBlobBlocking(client, &meta, &inc, &dest, relPath, filesDone, filesTotal)?
-        let finalSize = match fs.metadataBlocking(dest.asStr()) {
-            Ok(m) => m.len()
-            Err(_) => meta.size.unwrapOr(0)
-        }
+        let finalSize = try { fs.metadataBlocking(dest.asStr())?.len() } except { meta.size.unwrapOr(0) }
         writeLocalDirMetaBlocking(ld, relPath, meta.commit.asStr(), meta.etag.asStr(), finalSize)?
-        return Ok(dest)
+        return dest
     }
 
     writeRefBlocking(&cache, id, rev, meta.commit.asStr())?
@@ -843,15 +797,13 @@ func downloadFileInnerBlocking(
     let incompletePath = cache.incompletePath(id, meta.etag.asStr())
     let snapPath = cache.snapshotFile(id, meta.commit.asStr(), relPath)
 
-    let downloadRes = if force || !fs.existsBlocking(blobPath.asStr()) {
-        streamToBlobBlocking(client, &meta, &incompletePath, &blobPath, relPath, filesDone, filesTotal)
-    } else {
-        Ok(())
-    }
-
-    if let Err(e) = downloadRes {
-        let _ = lockFile.unlockBlocking()
-        return Err(e)
+    if force || !fs.existsBlocking(blobPath.asStr()) {
+        try {
+            streamToBlobBlocking(client, &meta, &incompletePath, &blobPath, relPath, filesDone, filesTotal)?
+        } except e {
+            let _ = lockFile.unlockBlocking()
+            raise e
+        }
     }
 
     let linkRes = linkOrCopyBlobBlocking(
@@ -863,7 +815,7 @@ func downloadFileInnerBlocking(
     )
     let _ = lockFile.unlockBlocking()
     linkRes?
-    Ok(snapPath)
+    snapPath
 }
 
 // --- Public download & snapshot methods on Repo ---
@@ -871,134 +823,137 @@ func downloadFileInnerBlocking(
 implement Repo {
     /// Downloads a single file into the shared cache (or returns it from cache)
     /// and returns its local path.
-    public async func downloadFile(&self, path: &string) -> HfResult<Path> {
+    public async func downloadFile(&self, path: &string) raises Error -> Path {
         let client = self.client.clone()
         let id = self.id.clone()
         let rev = self.revision.clone()
         let rel = String.from(path)
         Box.pin(async {
             downloadFileInner(&client, &id, rev.asStr(), rel.asStr(), false, None, 0, 1).await
-        }).await
+        }).await?
     }
 
     /// Blocking form of `Repo.downloadFile()`.
-    public func downloadFileBlocking(&self, path: &string) -> HfResult<Path> {
-        downloadFileInnerBlocking(&self.client, &self.id, self.revision.asStr(), path, false, None, 0, 1)
+    public func downloadFileBlocking(&self, path: &string) raises Error -> Path {
+        downloadFileInnerBlocking(&self.client, &self.id, self.revision.asStr(), path, false, None, 0, 1)?
     }
 
     /// Computes what `downloadSnapshot` would fetch vs what is already cached,
     /// without downloading any files (`hf download --dry-run`).
-    public async func planSnapshot(&self, options: &SnapshotOptions) -> HfResult<SnapshotPlan> {
+    public async func planSnapshot(&self, options: &SnapshotOptions) raises Error -> SnapshotPlan {
         let repo = self.clone()
         let opts = options.clone()
-        Box.pin(async {
-            let info = repo.info().await?
-            let commit = if info.commit.isEmpty() { repo.revision.clone() } else { info.commit.clone() }
-            let entries = repo.clone().withRevision(commit.asStr()).listFiles().await?
-            Ok(buildSnapshotPlan(&repo.client.cache(), &repo.id, commit, &entries, &opts))
-        }).await
+        Box.pin(async { planSnapshotInner(&repo, &opts).await }).await?
     }
 
     /// Blocking form of `Repo.planSnapshot()`.
-    public func planSnapshotBlocking(&self, options: &SnapshotOptions) -> HfResult<SnapshotPlan> {
+    public func planSnapshotBlocking(&self, options: &SnapshotOptions) raises Error -> SnapshotPlan {
         let info = self.infoBlocking()?
         let commit = if info.commit.isEmpty() { self.revision.clone() } else { info.commit.clone() }
         let entries = self.clone().withRevision(commit.asStr()).listFilesBlocking()?
-        Ok(buildSnapshotPlan(&self.client.cache(), &self.id, commit, &entries, options))
+        buildSnapshotPlan(&self.client.cache(), &self.id, commit, &entries, options)
     }
 
     /// Downloads all matching files in the repository concurrently (up to
     /// `Client.withConcurrency`, default 8) and returns the resulting `Snapshot`.
-    public async func downloadSnapshot(&self, options: &SnapshotOptions) -> HfResult<Snapshot> {
+    public async func downloadSnapshot(&self, options: &SnapshotOptions) raises Error -> Snapshot {
         let repo = self.clone()
         let opts = options.clone()
         Box.pin(async {
             downloadSnapshotInner(&repo, &opts).await
-        }).await
+        }).await?
     }
 }
 
-async func downloadSnapshotInner(repo: &Repo, options: &SnapshotOptions) -> HfResult<Snapshot> {
-        let cache = repo.client.cache()
-        if repo.client.offline {
-            return offlineSnapshot(&cache, &repo.id, repo.revision.asStr(), options)
+async func planSnapshotInner(repo: &Repo, options: &SnapshotOptions) raises Error -> SnapshotPlan {
+    let info = repo.info().await?
+    let commit = if info.commit.isEmpty() { repo.revision.clone() } else { info.commit.clone() }
+    let entries = repo.clone().withRevision(commit.asStr()).listFiles().await?
+    buildSnapshotPlan(&repo.client.cache(), &repo.id, commit, &entries, options)
+}
+
+async func downloadSnapshotInner(repo: &Repo, options: &SnapshotOptions) raises Error -> Snapshot {
+    let cache = repo.client.cache()
+    if repo.client.offline {
+        return offlineSnapshot(&cache, &repo.id, repo.revision.asStr(), options)?
+    }
+
+    let info = repo.info().await?
+    let commit = if info.commit.isEmpty() { repo.revision.clone() } else { info.commit.clone() }
+    let entries = repo.clone().withRevision(commit.asStr()).listFiles().await?
+
+    var selected: Vec<string> = Vec.new()
+    var i: uint = 0
+    while i < entries.len() {
+        let p = entries[i].path()
+        if matchesFilters(p, options.include(), options.exclude()) {
+            selected.push(String.from(p))
         }
+        i += 1
+    }
 
-        let info = repo.info().await?
-        let commit = if info.commit.isEmpty() { repo.revision.clone() } else { info.commit.clone() }
-        let entries = repo.clone().withRevision(commit.asStr()).listFiles().await?
-
-        var selected: Vec<string> = Vec.new()
-        var i: uint = 0
-        while i < entries.len() {
-            let p = entries[i].path()
-            if matchesFilters(p, options.include(), options.exclude()) {
-                selected.push(String.from(p))
-            }
-            i += 1
+    let outDir = match options.localDir() {
+        Some(ld) => {
+            fs.createDirAll(ld.asStr()).await?
+            ld.clone()
         }
-
-        let outDir = match options.localDir() {
-            Some(ld) => {
-                fs.createDirAll(ld.asStr()).await?
-                ld.clone()
-            }
-            None => {
-                let cCopy = cache.clone()
-                let idCopy = repo.id.clone()
-                let revCopy = repo.revision.clone()
-                let commitCopy = commit.clone()
-                task.spawnBlocking(func() -> HfResult<()> {
-                    writeRefBlocking(&cCopy, &idCopy, revCopy.asStr(), commitCopy.asStr())
-                }).await?
-                let dir = cache.snapshotDir(&repo.id, commit.asStr())
-                fs.createDirAll(dir.asStr()).await?
-                dir
-            }
+        None => {
+            let cCopy = cache.clone()
+            let idCopy = repo.id.clone()
+            let revCopy = repo.revision.clone()
+            let commitCopy = commit.clone()
+            task.spawnBlocking(func() raises Error {
+                writeRefBlocking(&cCopy, &idCopy, revCopy.asStr(), commitCopy.asStr())?
+            }).await?
+            let dir = cache.snapshotDir(&repo.id, commit.asStr())
+            fs.createDirAll(dir.asStr()).await?
+            dir
         }
+    }
 
-        let totalFiles = selected.len()
-        if totalFiles > 0 {
-            let workerCount = if repo.client.concurrency < totalFiles {
-                repo.client.concurrency
-            } else {
-                totalFiles
-            }
-            let filesArc = Arc.new(selected.clone())
-            let nextIdx = Arc.new(Mutex.new(0 as uint))
-            let doneCount = Arc.new(Mutex.new(0 as uint))
-            let firstErr: Arc<Mutex<Option<Error>>> = Arc.new(Mutex.new(None))
+    let totalFiles = selected.len()
+    if totalFiles > 0 {
+        let workerCount = if repo.client.concurrency < totalFiles {
+            repo.client.concurrency
+        } else {
+            totalFiles
+        }
+        let filesArc = Arc.new(selected.clone())
+        let nextIdx = Arc.new(Mutex.new(0 as uint))
+        let doneCount = Arc.new(Mutex.new(0 as uint))
+        let firstErr: Arc<Mutex<Option<Error>>> = Arc.new(Mutex.new(None))
 
-            var handles: Vec<task.TaskHandle<()>> = Vec.withCapacity(workerCount)
-            var w: uint = 0
-            while w < workerCount {
-                let client = repo.client.clone()
-                let repoId = repo.id.clone()
-                let commitRef = commit.clone()
-                let localDirOpt = options.localDir.clone()
-                let force = options.force
-                let files = filesArc.clone()
-                let cursor = nextIdx.clone()
-                let done = doneCount.clone()
-                let errSlot = firstErr.clone()
+        var handles: Vec<task.TaskHandle<()>> = Vec.withCapacity(workerCount)
+        var w: uint = 0
+        while w < workerCount {
+            let client = repo.client.clone()
+            let repoId = repo.id.clone()
+            let commitRef = commit.clone()
+            let localDirOpt = options.localDir.clone()
+            let force = options.force
+            let files = filesArc.clone()
+            let cursor = nextIdx.clone()
+            let done = doneCount.clone()
+            let errSlot = firstErr.clone()
 
-                let h = task.spawn(async {
-                    loop {
-                        if errSlot.lock().isSome() {
+            let h = task.spawn(async {
+                loop {
+                    if errSlot.lock().isSome() {
+                        break
+                    }
+                    let idx = {
+                        var guard = cursor.lock()
+                        let cur = *guard
+                        if cur >= files.len() {
                             break
                         }
-                        let idx = {
-                            var guard = cursor.lock()
-                            let cur = *guard
-                            if cur >= files.len() {
-                                break
-                            }
-                            *guard = cur + 1
-                            cur
-                        }
-                        let path = files[idx].asStr()
-                        let curDone = *done.lock()
-                        let res = downloadFileInner(
+                        *guard = cur + 1
+                        cur
+                    }
+                    let path = files[idx].asStr()
+                    let curDone = *done.lock()
+                    try {
+                        let _ = downloadFileInner(
                             &client,
                             &repoId,
                             commitRef.asStr(),
@@ -1007,49 +962,44 @@ async func downloadSnapshotInner(repo: &Repo, options: &SnapshotOptions) -> HfRe
                             localDirOpt.asRef(),
                             curDone,
                             files.len(),
-                        ).await
-                        match res {
-                            Ok(_) => {
-                                var d = done.lock()
-                                *d += 1
-                            }
-                            Err(e) => {
-                                var eg = errSlot.lock()
-                                if eg.isNone() {
-                                    *eg = Some(e)
-                                }
-                                break
-                            }
+                        ).await?
+                    } except e {
+                        var eg = errSlot.lock()
+                        if eg.isNone() {
+                            *eg = Some(e)
                         }
+                        break
                     }
-                })
-                handles.push(h)
-                w += 1
-            }
-
-            for h in handles {
-                h.await
-            }
-            let maybeErr = firstErr.lock().take()
-            if let Some(e) = maybeErr {
-                return Err(e)
-            }
+                    var d = done.lock()
+                    *d += 1
+                }
+            })
+            handles.push(h)
+            w += 1
         }
 
-        Ok(Snapshot {
-            dir: outDir,
-            commit,
-            files: selected,
-        })
+        for h in handles {
+            h.await
+        }
+        let maybeErr = firstErr.lock().take()
+        if let Some(e) = maybeErr {
+            raise e
+        }
+    }
+
+    Snapshot {
+        dir: outDir,
+        commit,
+        files: selected,
+    }
 }
 
 implement Repo {
-
     /// Blocking form of `Repo.downloadSnapshot()`.
-    public func downloadSnapshotBlocking(&self, options: &SnapshotOptions) -> HfResult<Snapshot> {
+    public func downloadSnapshotBlocking(&self, options: &SnapshotOptions) raises Error -> Snapshot {
         let cache = self.client.cache()
         if self.client.offline {
-            return offlineSnapshot(&cache, &self.id, self.revision.asStr(), options)
+            return offlineSnapshot(&cache, &self.id, self.revision.asStr(), options)?
         }
 
         let info = self.infoBlocking()?
@@ -1094,11 +1044,11 @@ implement Repo {
             idx += 1
         }
 
-        Ok(Snapshot {
+        Snapshot {
             dir: outDir,
             commit,
             files: selected,
-        })
+        }
     }
 }
 
@@ -1152,7 +1102,7 @@ func offlineSnapshot(
     id: &RepoId,
     rev: &string,
     options: &SnapshotOptions,
-) -> HfResult<Snapshot> {
+) raises Error -> Snapshot {
     if let Some(ld) = options.localDir() {
         if fs.isDirBlocking(ld.asStr()) {
             var all: Vec<string> = Vec.new()
@@ -1166,21 +1116,21 @@ func offlineSnapshot(
                 }
                 i += 1
             }
-            return Ok(Snapshot { dir: ld.clone(), commit: String.from(rev), files: filtered })
+            return Snapshot { dir: ld.clone(), commit: String.from(rev), files: filtered }
         }
     }
     let Some(commit) = cache.resolveCommit(id, rev)? else {
-        return Err(Error.fromString(
+        raise Error.fromString(
             ErrorKind.NotCached,
             format("{id}@{rev}: snapshot not in cache and offline mode is enabled"),
-        ))
+        )
     }
     let dir = cache.snapshotDir(id, commit.asStr())
     if !fs.isDirBlocking(dir.asStr()) {
-        return Err(Error.fromString(
+        raise Error.fromString(
             ErrorKind.NotCached,
             format("{id}@{commit}: snapshot directory missing in cache"),
-        ))
+        )
     }
     var all: Vec<string> = Vec.new()
     collectFilesRecursive(dir.asStr(), "", &mut all)?
@@ -1192,5 +1142,5 @@ func offlineSnapshot(
         }
         i += 1
     }
-    Ok(Snapshot { dir, commit, files: filtered })
+    Snapshot { dir, commit, files: filtered }
 }
