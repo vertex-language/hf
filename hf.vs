@@ -55,7 +55,7 @@ implement RepoType {
 }
 
 implement Display for RepoType {
-    func fmt(&self, f: &mut Formatter) raises FmtError {
+    func fmt(&self, f: &mut Formatter) -> error<FmtError> {
         f.writeStr(self.asStr())?
     }
 }
@@ -90,20 +90,20 @@ func isValidRepoSegment(seg: &string) -> bool {
 
 implement RepoId {
     /// Parses and validates a repository ID of `repoType`.
-    public func parse(s: &string, repoType: RepoType) raises Error -> RepoId {
+    public func parse(s: &string, repoType: RepoType) -> (RepoId, error<Error>) {
         let trimmed = s.trim()
         if trimmed.isEmpty() {
-            raise Error.new(ErrorKind.InvalidRepoId, "repository ID cannot be empty")
+            return (nil, Error.new(ErrorKind.InvalidRepoId, "repository ID cannot be empty"))
         }
         match trimmed.find("/") {
             Some(idx) => {
                 let owner = &trimmed[..idx]
                 let name = &trimmed[idx + 1..]
                 if name.find("/").isSome() || !isValidRepoSegment(owner) || !isValidRepoSegment(name) {
-                    raise Error.fromString(
+                    return (nil, Error.fromString(
                         ErrorKind.InvalidRepoId,
                         format("invalid repository ID `{trimmed}`"),
-                    )
+                    ))
                 }
                 RepoId {
                     owner: Some(String.from(owner)),
@@ -113,10 +113,10 @@ implement RepoId {
             }
             None => {
                 if !isValidRepoSegment(trimmed) {
-                    raise Error.fromString(
+                    return (nil, Error.fromString(
                         ErrorKind.InvalidRepoId,
                         format("invalid repository ID `{trimmed}`"),
-                    )
+                    ))
                 }
                 RepoId {
                     owner: None,
@@ -127,9 +127,9 @@ implement RepoId {
         }
     }
 
-    public func model(s: &string) raises Error -> RepoId { RepoId.parse(s, RepoType.Model)? }
-    public func dataset(s: &string) raises Error -> RepoId { RepoId.parse(s, RepoType.Dataset)? }
-    public func space(s: &string) raises Error -> RepoId { RepoId.parse(s, RepoType.Space)? }
+    public func model(s: &string) -> (RepoId, error<Error>) { RepoId.parse(s, RepoType.Model)? }
+    public func dataset(s: &string) -> (RepoId, error<Error>) { RepoId.parse(s, RepoType.Dataset)? }
+    public func space(s: &string) -> (RepoId, error<Error>) { RepoId.parse(s, RepoType.Space)? }
 
     /// The owner/organization segment, if present.
     public func owner(&self) -> Option<&string> {
@@ -164,7 +164,7 @@ implement RepoId {
 }
 
 implement Display for RepoId {
-    func fmt(&self, f: &mut Formatter) raises FmtError {
+    func fmt(&self, f: &mut Formatter) -> error<FmtError> {
         match &self.owner {
             Some(o) => write(f, "{}/{}", o, self.name)?
             None => f.writeStr(self.name.asStr())?
@@ -188,20 +188,20 @@ implement Uri {
     /// - `hf://datasets/stanfordnlp/imdb@main/README.md`
     /// - `hf://Qwen/Qwen3-8B@refs%2Fpr%2F1/config.json`
     /// - `hf:Qwen/Qwen3-8B`
-    public func parse(input: &string) raises Error -> Uri {
+    public func parse(input: &string) -> (Uri, error<Error>) {
         let s = input.trim()
         let rest = if s.startsWith("hf://") {
             &s[5..]
         } else if s.startsWith("hf:") {
             &s[3..]
         } else {
-            raise Error.fromString(
+            return (nil, Error.fromString(
                 ErrorKind.InvalidRepoId,
                 format("expected `hf://` URI, got `{s}`"),
-            )
+            ))
         }
         if rest.isEmpty() {
-            raise Error.new(ErrorKind.InvalidRepoId, "empty `hf://` URI")
+            return (nil, Error.new(ErrorKind.InvalidRepoId, "empty `hf://` URI"))
         }
 
         let (repoType, afterType) = if rest.startsWith("datasets/") {
@@ -242,15 +242,14 @@ implement Uri {
                 None => (tail, None)
             }
             if rawRev.isEmpty() {
-                raise Error.fromString(ErrorKind.InvalidRepoId, format("missing revision after `@` in `{s}`"))
+                return (nil, Error.fromString(ErrorKind.InvalidRepoId, format("missing revision after `@` in `{s}`")))
             }
-            let decodedRev = try {
-                String.from(&*percentDecode(rawRev)?)
-            } except {
-                raise Error.fromString(ErrorKind.InvalidRepoId, format("invalid percent-encoding in revision `{rawRev}`"))
+            let (decodedRev, err) = percentDecode(rawRev)
+            if err != nil {
+                return (nil, Error.fromString(ErrorKind.InvalidRepoId, format("invalid percent-encoding in revision `{rawRev}`")))
             }
             let repoId = RepoId.parse(repoPart, repoType)?
-            return Uri { repoId, revision: decodedRev, path: pathOpt }
+            return Uri { repoId, revision: String.from(&*decodedRev), path: pathOpt }
         }
 
         // No `@revision`: either `name`, `org/name`, or `org/name/path...`.
@@ -454,7 +453,7 @@ implement Client {
     /// Creates a client configured from the standard `HF_*` environment
     /// variables and saved token file (`$HF_TOKEN_PATH` / `$HF_HOME/token`).
     public func new() -> Client {
-        let token = try { Token.loadBlocking()? } except { envToken() }
+        let token = Token.loadBlocking().unwrapOrElse(func(_) { envToken() })
         let downloadTimeout = envTimeout("HF_HUB_DOWNLOAD_TIMEOUT", 10)
         let etagTimeout = envTimeout("HF_HUB_ETAG_TIMEOUT", 10)
         Client {
@@ -567,17 +566,17 @@ implement Client {
     }
 
     /// Returns a `Repo` handle for a model repository (default revision `main`).
-    public func model(&self, id: &string) raises Error -> Repo {
+    public func model(&self, id: &string) -> (Repo, error<Error>) {
         self.repo(RepoId.model(id)?)
     }
 
     /// Returns a `Repo` handle for a dataset repository (default revision `main`).
-    public func dataset(&self, id: &string) raises Error -> Repo {
+    public func dataset(&self, id: &string) -> (Repo, error<Error>) {
         self.repo(RepoId.dataset(id)?)
     }
 
     /// Returns a `Repo` handle for a space repository (default revision `main`).
-    public func space(&self, id: &string) raises Error -> Repo {
+    public func space(&self, id: &string) -> (Repo, error<Error>) {
         self.repo(RepoId.space(id)?)
     }
 
@@ -591,7 +590,7 @@ implement Client {
     }
 
     /// Downloads a single file or a full snapshot identified by an `hf://` URI.
-    public async func download(&self, uri: &Uri) raises Error -> Path {
+    public async func download(&self, uri: &Uri) -> (Path, error<Error>) {
         let repo = self.repo(uri.repoId.clone()).withRevision(uri.revision.asStr())
         match &uri.path {
             Some(p) => repo.downloadFile(p.asStr()).await?
@@ -603,7 +602,7 @@ implement Client {
     }
 
     /// Blocking form of `Client.download()`.
-    public func downloadBlocking(&self, uri: &Uri) raises Error -> Path {
+    public func downloadBlocking(&self, uri: &Uri) -> (Path, error<Error>) {
         let repo = self.repo(uri.repoId.clone()).withRevision(uri.revision.asStr())
         match &uri.path {
             Some(p) => repo.downloadFileBlocking(p.asStr())?
@@ -639,7 +638,7 @@ implement Client {
 }
 
 implement Debug for Client {
-    func fmt(&self, f: &mut Formatter) raises FmtError {
+    func fmt(&self, f: &mut Formatter) -> error<FmtError> {
         f.debugStruct("Client")
             .field("endpoint", &self.endpoint)
             .field("token", &self.token)

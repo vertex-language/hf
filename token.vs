@@ -56,34 +56,36 @@ implement Token {
 
     /// Resolves a token from `HF_TOKEN`, legacy `HUGGING_FACE_HUB_TOKEN`, or
     /// the token file at `Token.path()`.
-    public async func load() raises Error -> Option<Token> {
+    public async func load() -> (Option<Token>, error<Error>) {
         if let Some(tok) = envToken() {
             return Some(tok)
         }
         let p = Token.path()
-        let text = try { fs.readText(p.asStr()).await? } except e {
-            if e.kind() == io.ErrorKind.NotFound { return None }
-            raise e
+        let (text, err) = fs.readText(p.asStr()).await
+        if err != nil {
+            if err.kind() == io.ErrorKind.NotFound { return None }
+            return (nil, err)
         }
         savedToken(text.asStr())
     }
 
     /// Blocking form of `Token.load()`.
-    public func loadBlocking() raises Error -> Option<Token> {
+    public func loadBlocking() -> (Option<Token>, error<Error>) {
         if let Some(tok) = envToken() {
             return Some(tok)
         }
         let p = Token.path()
-        let text = try { fs.readTextBlocking(p.asStr())? } except e {
-            if e.kind() == io.ErrorKind.NotFound { return None }
-            raise e
+        let (text, err) = fs.readTextBlocking(p.asStr())
+        if err != nil {
+            if err.kind() == io.ErrorKind.NotFound { return None }
+            return (nil, err)
         }
         savedToken(text.asStr())
     }
 
     /// Saves `token` to `Token.path()` with mode `0600` (owner read/write only),
     /// matching `hf auth login`.
-    public async func save(token: &string) raises Error {
+    public async func save(token: &string) -> error<Error> {
         let p = Token.path()
         if let Some(parent) = p.parent() {
             if !parent.isEmpty() {
@@ -97,7 +99,7 @@ implement Token {
     }
 
     /// Blocking form of `Token.save()`.
-    public func saveBlocking(token: &string) raises Error {
+    public func saveBlocking(token: &string) -> error<Error> {
         let p = Token.path()
         if let Some(parent) = p.parent() {
             if !parent.isEmpty() {
@@ -111,18 +113,20 @@ implement Token {
     }
 
     /// Removes the saved token file at `Token.path()`, if it exists.
-    public async func remove() raises Error {
+    public async func remove() -> error<Error> {
         let p = Token.path()
-        try { fs.removeFile(p.asStr()).await? } except e {
-            if e.kind() != io.ErrorKind.NotFound { raise e }
+        let err = fs.removeFile(p.asStr()).await
+        if err != nil {
+            if err.kind() != io.ErrorKind.NotFound { return err }
         }
     }
 
     /// Blocking form of `Token.remove()`.
-    public func removeBlocking() raises Error {
+    public func removeBlocking() -> error<Error> {
         let p = Token.path()
-        try { fs.removeFileBlocking(p.asStr())? } except e {
-            if e.kind() != io.ErrorKind.NotFound { raise e }
+        let err = fs.removeFileBlocking(p.asStr())
+        if err != nil {
+            if err.kind() != io.ErrorKind.NotFound { return err }
         }
     }
 }
@@ -142,7 +146,7 @@ implement PartialEq for Token {
 implement Eq for Token {}
 
 implement Debug for Token {
-    func fmt(&self, f: &mut Formatter) raises FmtError {
+    func fmt(&self, f: &mut Formatter) -> error<FmtError> {
         Debug.fmt(&*self.secret, f)?
     }
 }

@@ -85,13 +85,13 @@ implement From<UrlParseError> for Error {
 }
 
 implement Display for Error {
-    func fmt(&self, f: &mut Formatter) raises FmtError {
+    func fmt(&self, f: &mut Formatter) -> error<FmtError> {
         f.writeStr(self.message.asStr())?
     }
 }
 
 implement Debug for Error {
-    func fmt(&self, f: &mut Formatter) raises FmtError {
+    func fmt(&self, f: &mut Formatter) -> error<FmtError> {
         f.debugStruct("Error")
             .field("kind", &self.kind)
             .field("message", &self.message)

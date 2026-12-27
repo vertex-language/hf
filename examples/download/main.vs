@@ -9,7 +9,7 @@ package main
 import "hf"
 import "env"
 
-async func main() raises hf.Error {
+async func main() -> error<hf.Error> {
     let args = env.args()
     if args.len() < 2 {
         eprintln("usage: download <repo-id> [file-path]")

@@ -102,7 +102,7 @@ public struct Cache {
 
 implement Cache {
     /// Opens the default cache directory (`$HF_HUB_CACHE`).
-    public func open() raises Error -> Cache {
+    public func open() -> (Cache, error<Error>) {
         Cache {
             root: resolveHubCache(),
             disableSymlinks: envBool("HF_HUB_DISABLE_SYMLINKS"),
@@ -169,7 +169,7 @@ implement Cache {
 
     /// Resolves `rev` (a branch/tag ref or full 40-char commit hash) to a
     /// cached commit hash without touching the network.
-    public func resolveCommit(&self, id: &RepoId, rev: &string) raises Error -> Option<string> {
+    public func resolveCommit(&self, id: &RepoId, rev: &string) -> (Option<string>, error<Error>) {
         if isHexLen(rev, 40) {
             let snap = self.snapshotDir(id, rev)
             if fs.isDirBlocking(snap.asStr()) {
@@ -177,9 +177,10 @@ implement Cache {
             }
         }
         let rp = self.refsPath(id, rev)
-        let text = try { fs.readTextBlocking(rp.asStr())? } except e {
-            if e.kind() == io.ErrorKind.NotFound { return None }
-            raise e
+        let (text, err) = fs.readTextBlocking(rp.asStr())
+        if err != nil {
+            if err.kind() == io.ErrorKind.NotFound { return None }
+            return (nil, err)
         }
         let commit = text.trim()
         if commit.isEmpty() { None } else { Some(String.from(commit)) }
@@ -187,7 +188,7 @@ implement Cache {
 
     /// Looks up a single file in the cache without touching the network.
     /// Returns its path, or `None` if it isn't cached.
-    public func find(&self, id: &RepoId, rev: &string, relPath: &string) raises Error -> Option<Path> {
+    public func find(&self, id: &RepoId, rev: &string, relPath: &string) -> (Option<Path>, error<Error>) {
         let Some(commit) = self.resolveCommit(id, rev)? else {
             return None
         }
@@ -201,7 +202,7 @@ implement Cache {
 
     /// Scans the cache directory and returns all cached repositories, revisions,
     /// files, and disk sizes (equivalent to `hf cache ls`).
-    public func scan(&self) raises Error -> CacheScan {
+    public func scan(&self) -> (CacheScan, error<Error>) {
         var repos: Vec<CachedRepo> = Vec.new()
         var totalSize: uint64 = 0
         if !fs.isDirBlocking(self.root.asStr()) {
@@ -225,7 +226,7 @@ implement Cache {
     }
 
     /// Removes an entire cached repository directory (and its `.locks/` dir).
-    public func removeRepo(&self, id: &RepoId) raises Error {
+    public func removeRepo(&self, id: &RepoId) -> error<Error> {
         let dir = self.repoDir(id)
         if fs.isDirBlocking(dir.asStr()) {
             fs.removeDirAllBlocking(dir.asStr())?
@@ -238,7 +239,7 @@ implement Cache {
 
     /// Removes a cached revision (`snapshots/<commit>`), any refs pointing to
     /// it, and any blobs no longer referenced by other revisions.
-    public func removeRevision(&self, id: &RepoId, commit: &string) raises Error {
+    public func removeRevision(&self, id: &RepoId, commit: &string) -> error<Error> {
         let snapDir = self.snapshotDir(id, commit)
         if fs.isDirBlocking(snapDir.asStr()) {
             fs.removeDirAllBlocking(snapDir.asStr())?
@@ -254,7 +255,7 @@ implement Cache {
 
     /// Removes revisions that no ref points to, `.incomplete` files, and
     /// unreferenced blobs across the entire cache (equivalent to `hf cache prune`).
-    public func prune(&self) raises Error -> PruneReport {
+    public func prune(&self) -> (PruneReport, error<Error>) {
         var report = PruneReport {
             removedRevisions: 0,
             removedBlobs: 0,
@@ -326,19 +327,19 @@ implement Cache {
 
     /// Verifies that every cached file in `rev` matches its blob's etag checksum
     /// (SHA-256 for 64-hex etags, git blob SHA-1 for 40-hex etags).
-    public func verify(&self, id: &RepoId, rev: &string) raises Error -> VerifyReport {
+    public func verify(&self, id: &RepoId, rev: &string) -> (VerifyReport, error<Error>) {
         let Some(commit) = self.resolveCommit(id, rev)? else {
-            raise Error.fromString(
+            return (nil, Error.fromString(
                 ErrorKind.NotCached,
                 format("revision `{rev}` of `{id}` is not in the cache"),
-            )
+            ))
         }
         let snapDir = self.snapshotDir(id, commit.asStr())
         if !fs.isDirBlocking(snapDir.asStr()) {
-            raise Error.fromString(
+            return (nil, Error.fromString(
                 ErrorKind.NotCached,
                 format("snapshot `{commit}` of `{id}` is not in the cache"),
-            )
+            ))
         }
         var relFiles: Vec<string> = Vec.new()
         collectFilesRecursive(snapDir.asStr(), "", &mut relFiles)?
@@ -406,7 +407,7 @@ internal func parseCacheDirName(name: &string) -> Option<RepoId> {
     RepoId.parse(repoStr.asStr(), repoType).ok()
 }
 
-func collectRefs(dir: &string, prefix: &string, out: &mut Vec<(string, string)>) raises Error {
+func collectRefs(dir: &string, prefix: &string, out: &mut Vec<(string, string)>) -> error<Error> {
     let entries = fs.readDirBlocking(dir)?
     var i: uint = 0
     while i < entries.len() {
@@ -428,7 +429,7 @@ func collectRefs(dir: &string, prefix: &string, out: &mut Vec<(string, string)>)
     }
 }
 
-func removeRefsPointingTo(dir: &string, commit: &string) raises Error {
+func removeRefsPointingTo(dir: &string, commit: &string) -> error<Error> {
     let entries = fs.readDirBlocking(dir)?
     var i: uint = 0
     while i < entries.len() {
@@ -444,7 +445,7 @@ func removeRefsPointingTo(dir: &string, commit: &string) raises Error {
     }
 }
 
-internal func collectFilesRecursive(dir: &string, prefix: &string, out: &mut Vec<string>) raises Error {
+internal func collectFilesRecursive(dir: &string, prefix: &string, out: &mut Vec<string>) -> error<Error> {
     let entries = fs.readDirBlocking(dir)?
     var i: uint = 0
     while i < entries.len() {
@@ -454,7 +455,7 @@ internal func collectFilesRecursive(dir: &string, prefix: &string, out: &mut Vec
         } else {
             format("{prefix}/{}", e.fileName())
         }
-        let isSym = try { fs.symlinkMetadataBlocking(e.path().asStr())?.isSymlink() } except { false }
+        let isSym = fs.symlinkMetadataBlocking(e.path().asStr()).map(func(m) { m.isSymlink() }).unwrapOr(false)
         if !isSym && e.isDir() {
             collectFilesRecursive(e.path().asStr(), rel.asStr(), out)?
         } else {
@@ -486,7 +487,7 @@ func dirRegularSize(dir: &string) -> uint64 {
     total
 }
 
-func scanRepoDir(id: RepoId, repoPath: Path) raises Error -> CachedRepo {
+func scanRepoDir(id: RepoId, repoPath: Path) -> (CachedRepo, error<Error>) {
     // Map commit -> list of ref names.
     var commitRefs: HashMap<string, Vec<string>> = HashMap.new()
     let refsDir = repoPath.join("refs")
@@ -584,7 +585,7 @@ func scanRepoDir(id: RepoId, repoPath: Path) raises Error -> CachedRepo {
     }
 }
 
-func gcUnreferencedBlobs(repoDir: &string) raises Error -> (uint, uint64) {
+func gcUnreferencedBlobs(repoDir: &string) -> (uint, uint64, error<Error>) {
     let repoPath = Path.from(repoDir)
     let blobsDir = repoPath.join("blobs")
     if !fs.isDirBlocking(blobsDir.asStr()) {
@@ -665,7 +666,7 @@ internal func linkOrCopyBlobBlocking(
     relPath: &string,
     etag: &string,
     disableSymlinks: bool,
-) raises Error {
+) -> error<Error> {
     if let Some(parent) = snapshotPath.parent() {
         if !parent.isEmpty() {
             fs.createDirAllBlocking(parent)?
@@ -686,7 +687,7 @@ internal func linkOrCopyBlobBlocking(
 }
 
 /// Atomically writes `commit` to `refs/<rev>`.
-internal func writeRefBlocking(cache: &Cache, id: &RepoId, rev: &string, commit: &string) raises Error {
+internal func writeRefBlocking(cache: &Cache, id: &RepoId, rev: &string, commit: &string) -> error<Error> {
     if isHexLen(rev, 40) && rev == commit {
         return
     }
@@ -702,7 +703,7 @@ internal func writeRefBlocking(cache: &Cache, id: &RepoId, rev: &string, commit:
 /// Hashes `path` and compares it with `etag` (64-hex SHA-256 or 40-hex git blob
 /// SHA-1). `None` if they match, or if the etag isn't a hash and so can't be
 /// checked; the file's own hash in hex if they don't.
-internal func hashMismatch(path: &string, etag: &string) raises Error -> Option<string> {
+internal func hashMismatch(path: &string, etag: &string) -> (Option<string>, error<Error>) {
     var hasher = StreamHasher.forEtag(etag, Some(fs.metadataBlocking(path)?.len()))
     if let StreamHasher.None = hasher {
         return None

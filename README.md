@@ -29,7 +29,7 @@ package main
 
 import "hf"
 
-async func main() raises hf.Error {
+async func main() -> error {
     let hub = hf.Client.new()
     let repo = hub.model("openai-community/gpt2")?
 
@@ -61,7 +61,7 @@ Check metadata, preview download vs cached bytes before pulling, or download dir
 ```vertex
 import "hf"
 
-async func inspect(hub: &hf.Client) raises hf.Error {
+async func inspect(hub: &hf.Client) -> error {
     let repo = hub.model("openai-community/gpt2")?
     let info = repo.info().await?
     println("commit: {} (gated: {})", info.commit(), info.isGated())
@@ -83,7 +83,7 @@ Every network call has a `…Blocking` counterpart, snapshots can write plain fi
 ```vertex
 import "hf"
 
-func main() raises hf.Error {
+func main() -> error {
     let repo = hf.Client.new().model("openai-community/gpt2")?.withRevision("main")
     let _ = repo.downloadSnapshotBlocking(&hf.SnapshotOptions.new()
         .withInclude(&["*.json"])

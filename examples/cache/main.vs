@@ -9,7 +9,7 @@ package main
 import "hf"
 import "env"
 
-func main() raises hf.Error {
+func main() -> error<hf.Error> {
     let args = env.args()
     let cache = hf.Cache.open()?
     if args.len() >= 2 && args[1].asStr() == "prune" {
