@@ -4,57 +4,57 @@ version = 2
 packages {
     ["crypto"] {
         version = "0.1.0"
-        source = "gh:vertex-language/crypto#077715f4cb958598528d4c165ef7814671728345"
-        checksum = "sha256:4ad7bc3d8c3baa8078e06945a359d6f25f3400c6cf986db7572f9456b1ede7c3"
+        source = "gh:vertex-language/crypto#3cf43d8f5cba465737369ff41cdc5fbd1a17fb87"
+        checksum = "sha256:b6a36df69d7b83853dca20585d8568a0ad01c6dc439f2c59ebfc1c8c14f85a12"
     }
     ["http"] {
         version = "0.1.0"
-        source = "gh:vertex-language/http#2bae33fc1de2e89c275fa762e9fe7835e68b7906"
-        checksum = "sha256:b0d5e49538dabdc01ec9ea55b05cf47c54a7483817eecf69d1ba6198c5c1ce00"
+        source = "gh:vertex-language/http#a5610c565cdf80ed07e8c0f77f87774ff65847e4"
+        checksum = "sha256:b68cc717f24864820824901ca034b717e2fee06f48514cd7928ac79c0951b8e6"
         deps { "crypto"; "tls"; "url" }
     }
     ["indexmap"] {
         version = "0.1.0"
-        source = "gh:vertex-language/indexmap#a2cf9edce06f64b11b09c63b328c635cf2f15d54"
-        checksum = "sha256:fd9a08345f776557e8b7ae94ca42d30082498d4c21823fd9dd28cbbf8f3222c6"
+        source = "gh:vertex-language/indexmap#073bd66a220e8cc8ba7b3a7066bfada5d1f44a2b"
+        checksum = "sha256:9024ea4a335f96bb771869e8f892ee9486d945abcee79ddab97100688243b422"
     }
     ["json"] {
         version = "1.0.0"
-        source = "gh:vertex-language/json#72d7625fbfb0c88433831d8b8fcfe6354a987ea5"
-        checksum = "sha256:6dab44f328e4157f88255835ea5ff7a79bb7127141c23a66fb204a47bde5eb71"
+        source = "gh:vertex-language/json#0bb8c341d67e19da2fc315d279c24a1e3ea97755"
+        checksum = "sha256:15e8f016eed3cfdcc04d4dd1ac9df27a3d9eed20058a12f05ac7bc03bb2a285e"
         deps { "indexmap"; "serial" }
     }
     ["quote"] {
         version = "0.1.0"
-        source = "gh:vertex-language/quote#d29bb8793ac497c721b62cfbf4d059bf3631657f"
-        checksum = "sha256:31288e8a28f24c2f5d201a6aca97b410fdff89db016c0f508611a64b49acd12d"
+        source = "gh:vertex-language/quote#4be2092a2242615424bf5d304e9e085084988c19"
+        checksum = "sha256:6b1dc033b10610446e6e2f99d46f51e4aeaf7a857a2f9384957e5f217e0304ef"
     }
     ["serial"] {
         version = "1.0.0"
-        source = "gh:vertex-language/serial#1154dafd37372f056ede5c09138b85b4bdfca320"
-        checksum = "sha256:b058f43f909ea0e6c6cb6ab170d8a0a4f8239549ed5e56ed4858e4d29e185380"
+        source = "gh:vertex-language/serial#292ad13721a8e55ad9886186f18ab5b066ae9b39"
+        checksum = "sha256:151dfa50404bc85dcca4e30cf93f9f8b93bf38023245777a6ba73ba6839947ad"
         deps { "serial_derive" }
     }
     ["serial_derive"] {
         version = "1.0.0"
-        source = "gh:vertex-language/serial?dir=derive#1154dafd37372f056ede5c09138b85b4bdfca320"
-        checksum = "sha256:d7e89df963c33c22d87d3c09bca8c78f3aaa427a24a146348617476e61b447db"
+        source = "gh:vertex-language/serial?dir=derive#292ad13721a8e55ad9886186f18ab5b066ae9b39"
+        checksum = "sha256:23d89c933eb74a288e08595b17b61a3c2b0cc68dfc1237196ce57129eff7d4e7"
         deps { "quote"; "syntax" }
     }
     ["syntax"] {
         version = "0.1.0"
-        source = "gh:vertex-language/syntax#1051f9c20d58dd20a70af13eb6b435cf2d10485e"
-        checksum = "sha256:0da474c7a9391cad8a38ada4f4cbff804cfb16ea9bcf7467bbc26e31ac2cbe8f"
+        source = "gh:vertex-language/syntax#c30ede60a23c3777f7cb485115bb9e127b600159"
+        checksum = "sha256:4cec36c2918a6e3e66e52cc6445f799ca9850521f919a1094115f6be5467e38b"
     }
     ["tls"] {
         version = "0.1.0"
-        source = "gh:vertex-language/tls#040ab20966be57107d836699d7af210064573b4e"
-        checksum = "sha256:a74b64372d41b97d5f16e8d24e5f2893171ef76bf1eac01387fbb820b3d475db"
+        source = "gh:vertex-language/tls#dcd3e3de6f90af58f17f21b2d1f7815db9915c06"
+        checksum = "sha256:5c0af595009e4936a3ce3908c51d50d22a6fa8ffcffdcd1b1b249cb9c6159f48"
         deps { "crypto" }
     }
     ["url"] {
         version = "0.1.0"
-        source = "gh:vertex-language/url#449d3259195783d37af876830a566def4937c1f6"
-        checksum = "sha256:8080f60c916586ffb8db09cf883b47a1b923e09db1cf379c65d3243e26ba37e0"
+        source = "gh:vertex-language/url#de5736876845324132dfba998f0b2ccbb3d532ba"
+        checksum = "sha256:241f46e289269cd75aa13343ae24d05fae5901f81a01ae0e5c86ef58a64a3287"
     }
 }
